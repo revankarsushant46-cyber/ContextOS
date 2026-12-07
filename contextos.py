@@ -1,0 +1,1070 @@
+"""Local ContextOS dashboard, snapshot storage, and desktop restore helper."""
+
+import argparse
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from queue import Queue
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+from threading import RLock, Thread, Timer
+import time
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
+from uuid import uuid4
+import webbrowser
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+
+from activity import (DEFAULTS, NVIDIA_DEFAULT_MODEL, NvidiaError, WindowsDesktop, focused_since, model_provider,
+                      native_match, nvidia_key, nvidia_scores, rank_resources, recent_times)
+from desktop_capture import CredentialStore, document_viewers, explorer_locations, pick_document, word_text
+from structures import MaxHeap, SnapshotIndex, workspace_tree
+
+
+ROOT = Path(__file__).resolve().parent
+KINDS = {"editor", "editor-file", "tab", "pdf", "document", "terminal", "application", "explorer"}
+DOCUMENT_SUFFIXES = {".pdf", ".doc", ".docx"}
+EXTENSION_ORIGIN = re.compile(r"(?:chrome-extension://[a-p]{32}|moz-extension://[0-9a-f-]{36})")
+SENSITIVE_SEGMENT = re.compile(r"(?:^|[-_./])(?:oauth2?|login|log-in|signin|sign-in|auth|accounts?|callback|register|sign-up|signup|checkout|billing|payment|password|reset|token|verify|2fa|mfa|inbox|mail|dm|messages|settings|profile)(?:$|[-_./])", re.I)
+SENSITIVE_HOSTS = {"login", "signin", "auth", "account", "accounts", "mail", "webmail", "outlook"}
+
+
+class UserError(Exception):
+    pass
+
+
+def resource(kind, name, target, priority):
+    return {"id": uuid4().hex, "kind": kind, "name": name, "target": target, "priority": priority}
+
+
+def browser_url(value):
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme not in {"http", "https"} or not parts.hostname
+                or parts.username is not None or "\\" in value):
+            raise ValueError
+        port = parts.port
+    except ValueError:
+        raise UserError("Enter an HTTP or HTTPS URL such as https://example.com.") from None
+    host = parts.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and (parts.scheme, port) not in {("http", 80), ("https", 443)}:
+        host = f"{host}:{port}"
+    return urlunsplit((parts.scheme, host, parts.path or "/", parts.query, parts.fragment))
+
+
+def capture_url(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 4096:
+        return ""
+    try:
+        parts = urlsplit(browser_url(value))
+    except UserError:
+        return ""
+    path = unquote(parts.path)
+    if (SENSITIVE_SEGMENT.search(path) or any(char in path for char in ("@", "?", "#"))
+            or any(label in SENSITIVE_HOSTS for label in parts.hostname.split("."))):
+        return ""
+    if any(len(segment) >= 24 and re.fullmatch(r"[\w=-]+", segment) for segment in path.split("/")):
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def local_path(value):
+    candidate = Path(value)
+    if not candidate.is_absolute() or value.startswith(("//", "\\\\")):
+        raise UserError("Enter an absolute path on this computer.")
+    if os.name == "nt" and ":" in str(candidate)[2:]:
+        raise UserError("Enter a standard Windows folder or file path.")
+    return candidate
+
+
+def clean_resource(body):
+    kind = body.get("kind")
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise UserError("Choose a resource type.")
+    name = string_field(body, "name", 80)
+    target = string_field(body, "target", 4096)
+    priority = body.get("priority")
+    if type(priority) is not int or not 0 <= priority <= 100:
+        raise UserError("Priority must be a whole number from 0 to 100.")
+    if kind == "tab":
+        if any(char.isspace() for char in target):
+            raise UserError("A browser URL cannot contain spaces.")
+        target = browser_url(target)
+    else:
+        target = str(local_path(target))
+        if kind in {"pdf", "document"}:
+            suffix = Path(target).suffix.lower()
+            if suffix not in DOCUMENT_SUFFIXES:
+                raise UserError("Choose a PDF, DOCX, or DOC file.")
+            kind = "pdf" if suffix == ".pdf" else "document"
+        if kind == "application" and Path(target).suffix.lower() != ".exe":
+            raise UserError("Choose a Windows application ending in .exe.")
+    item = resource(kind, name, target, priority)
+    if kind in {"pdf", "document"} and body.get("viewer"):
+        viewer = local_path(string_field(body, "viewer", 4096))
+        if viewer.suffix.lower() != ".exe" or not viewer.is_file():
+            raise UserError("Choose an installed document viewer.")
+        item["viewer"] = str(viewer)
+        if body.get("prefer_existing") is True:
+            item["prefer_existing"] = True
+    return item
+
+
+def string_field(body, field, limit):
+    value = body.get(field)
+    if isinstance(value, str):
+        value = value.strip()
+        if value and len(value) <= limit and not any(ord(char) < 32 for char in value):
+            return value
+    raise UserError(f"Enter a valid {field} (up to {limit} characters).")
+
+
+def resource_key(item):
+    target = item["target"]
+    if item["kind"] != "tab":
+        target = os.path.normcase(os.path.normpath(target))
+    return item["kind"], target
+
+
+def timestamp(value):
+    return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def snapshot(name, resources, moment):
+    return {"name": name, "at": timestamp(moment), "resources": deepcopy(resources)}
+
+
+def project(name, description, resources, snapshots):
+    return {"id": uuid4().hex, "name": name, "description": description, "resources": resources,
+            "snapshots": snapshots, "undo": [], "redo": []}
+
+
+def seed_projects(origin):
+    demo = ROOT / "demo"
+    url = f"{origin}/demo"
+    first = [
+        resource("editor", "Vigilant repository", str(demo / "vigilant"), 100),
+        resource("tab", "Vigilant dashboard", f"{url}/dashboard", 90),
+        resource("tab", "API reference", f"{url}/reference", 65),
+        resource("tab", "Issue board", f"{url}/issues", 45),
+        resource("pdf", "Vigilant research notes", str(demo / "vigilant-brief.pdf"), 30),
+    ]
+    second = [*first, resource("tab", "Release notes", f"{url}/releases", 55)]
+    now = datetime.now(timezone.utc)
+    vigilant = project("Vigilant", "Dashboard development and research", second, [
+        snapshot("Before the extra tab", first, now - timedelta(minutes=24)),
+        snapshot("Added release notes", second, now - timedelta(minutes=6)),
+    ])
+    lab = project("DSA Lab", "Data structures coursework", [
+        resource("editor", "Lab exercises", str(demo / "dsa-lab"), 90),
+        resource("terminal", "Lab terminal", str(demo / "dsa-lab"), 70),
+        resource("tab", "Heap exercises", f"{url}/lab", 45),
+    ], [])
+    return [vigilant, lab]
+
+
+def launch(item):
+    kind, target = item["kind"], item["target"]
+    if kind == "tab":
+        if not webbrowser.open(browser_url(target), new=2):
+            raise UserError("Could not open your default browser.")
+        return
+
+    path = local_path(target).resolve()
+    local_path(str(path))
+    if kind in {"pdf", "document"}:
+        if path.suffix.lower() not in DOCUMENT_SUFFIXES or not path.is_file():
+            raise UserError("The document could not be found at its saved path.")
+        if item.get("viewer"):
+            viewer = local_path(item["viewer"]).resolve()
+            local_path(str(viewer))
+            if viewer.suffix.lower() != ".exe" or not viewer.is_file():
+                raise UserError("The selected viewer could not be found.")
+            if item.get("prefer_existing") and os.name == "nt" and WindowsDesktop().focus_document(path, viewer):
+                return
+            subprocess.Popen([str(viewer), str(path)], cwd=viewer.parent)
+        else:
+            os.startfile(path)
+        return
+    if kind == "application":
+        if path.suffix.lower() != ".exe" or not path.is_file():
+            raise UserError("The application could not be found at its saved path.")
+        subprocess.Popen([str(path)], cwd=path.parent)
+        return
+    if kind == "editor-file":
+        if not path.is_file():
+            raise UserError("The saved VS Code file could not be found.")
+        editor_args, editor_folder = ["--reuse-window", str(path)], path.parent
+    else:
+        if not path.is_dir():
+            raise UserError("The folder could not be found at its saved path.")
+        editor_args, editor_folder = ["--new-window", str(path)], path
+    if kind == "explorer":
+        os.startfile(path)
+        return
+    if kind == "terminal":
+        terminal = shutil.which("wt.exe")
+        if terminal:
+            subprocess.Popen([terminal, "-d", str(path)], cwd=path)
+        else:
+            cmd = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+            subprocess.Popen([cmd], cwd=path, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return
+    for directory in (Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
+                      Path(os.environ.get("ProgramFiles", "")),
+                      Path(os.environ.get("ProgramFiles(x86)", ""))):
+        executable = directory / "Microsoft VS Code" / "Code.exe"
+        if executable.is_absolute() and executable.is_file():
+            subprocess.Popen([executable, *editor_args], cwd=editor_folder)
+            return
+    executable = shutil.which("Code.exe")
+    if not executable:
+        command = shutil.which("code.cmd")
+        if command:
+            candidate = Path(command).parent.parent / "Code.exe"
+            if candidate.is_file():
+                executable = candidate
+    if executable:
+        subprocess.Popen([executable, *editor_args], cwd=editor_folder)
+        return
+    raise UserError("VS Code was not found. Install it or add Code.exe to PATH.")
+
+
+class ContextOS:
+    def __init__(self, data_path, origin):
+        self.data_path = data_path
+        self.origin = origin
+        self.lock = RLock()
+        self.jobs = {}
+        self.restores = {}
+        self.queue = Queue()
+        self.projects = json.loads(data_path.read_text(encoding="utf-8")) if data_path.exists() else seed_projects(origin)
+        self.signals = {}
+        self.auto_attempts = {}
+        self.activity_dirty = False
+        self.capture_sources = {}
+        self.credentials = CredentialStore(data_path.with_suffix(".nvidia.dpapi"))
+        self.provider_checks = {}
+        self.priority_cache = {}
+        self.priority_pending = set()
+        self.last_activity_write = time.monotonic()
+        self.browser_seen = None
+        self.desktop = WindowsDesktop() if os.name == "nt" else None
+        self.pairing_file = data_path.with_suffix(".pairing")
+        self.indices = {}
+        for workspace in self.projects:
+            index = SnapshotIndex()
+            for item in workspace["snapshots"]:
+                index.insert(item["at"], item)
+            self.indices[workspace["id"]] = index
+        if not data_path.exists():
+            self.persist()
+        Thread(target=self.save_worker, daemon=True).start()
+        Thread(target=self.background_worker, daemon=True).start()
+
+    def persist(self):
+        self.data_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.data_path.parent,
+                                         delete=False) as handle:
+            temp_path = Path(handle.name)
+            try:
+                json.dump(self.projects, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+                handle.close()
+                temp_path.replace(self.data_path)
+            finally:
+                handle.close()
+                temp_path.unlink(missing_ok=True)
+
+    def find_project(self, workspace_id):
+        for workspace in self.projects:
+            if workspace["id"] == workspace_id:
+                return workspace
+        raise UserError("This workspace could not be found.")
+
+    def view(self):
+        with self.lock:
+            return {"projects": [{
+                "id": item["id"], "name": item["name"], "description": item["description"],
+                "tree": workspace_tree(item["name"], item["resources"]).to_dict(),
+                "snapshots": [{"name": saved["name"], "at": saved["at"], "count": len(saved["resources"]),
+                               "source": saved.get("source", "Manual"), "ranking": saved.get("ranking", "Manual")}
+                              for saved in self.indices[item["id"]].newest_first()],
+                "undo": len(item["undo"]), "redo": len(item["redo"]),
+                "settings": DEFAULTS | item.get("settings", {}) | {"provider": model_provider(item.get("settings", {}))},
+                "provider": self.provider_status(item),
+                "priorities": self.priority_cache.get(item["id"]),
+            } for item in self.projects]}
+
+    def find_snapshot(self, workspace, at):
+        if not isinstance(at, str):
+            raise UserError("Choose a snapshot.")
+        item, visited = self.indices[workspace["id"]].find(at)
+        if item is None:
+            raise UserError("This snapshot could not be found.")
+        return item, visited
+
+    def update_workspace(self, workspace, action, body):
+        previous = workspace | {"undo": workspace["undo"].copy(), "redo": workspace["redo"].copy()}
+        current = workspace["resources"]
+        if action in {"undo", "redo"}:
+            if not workspace[action]:
+                raise UserError(f"There are no edits to {action}.")
+            opposite = "redo" if action == "undo" else "undo"
+            workspace[opposite].append(current)
+            workspace["resources"] = workspace[action].pop()
+        else:
+            updated = current.copy()
+            if action == "load":
+                saved, _ = self.find_snapshot(workspace, body.get("at"))
+                updated = deepcopy(saved["resources"])
+                for item in updated:
+                    item["priority"] = item.pop("base_priority", item["priority"])
+            elif action in {"add", "edit"}:
+                item = clean_resource(body)
+                lookup = {resource_key(other) for other in current if other["id"] != body.get("id") or action == "add"}
+                if resource_key(item) in lookup:
+                    raise UserError("This resource is already in the workspace.")
+                if action == "add":
+                    updated.append(item)
+                else:
+                    position = self.resource_position(current, body.get("id"))
+                    item["id"] = current[position]["id"]
+                    updated[position] = item
+            elif action == "import-resources":
+                rows = body.get("resources")
+                if not isinstance(rows, list) or not 1 <= len(rows) <= 1000 or not all(isinstance(row, dict) for row in rows):
+                    raise UserError("Select between 1 and 1,000 resources.")
+                lookup = {resource_key(item) for item in current}
+                for row in rows:
+                    item = clean_resource(row)
+                    key = resource_key(item)
+                    if key not in lookup:
+                        updated.append(item)
+                        lookup.add(key)
+            elif action == "import-tabs":
+                rows = body.get("tabs")
+                if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+                    raise UserError("Paste between 1 and 200 browser tabs.")
+                lookup = {resource_key(item) for item in current}
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise UserError("Each tab needs a browser URL.")
+                    target = string_field(row, "url", 4096)
+                    title = row.get("title")
+                    if not isinstance(title, str) or not title.strip():
+                        title = urlsplit(browser_url(target)).hostname
+                    item = clean_resource({"kind": "tab", "name": " ".join(title.split())[:80],
+                                           "target": target, "priority": 55})
+                    key = resource_key(item)
+                    if key not in lookup:
+                        updated.append(item)
+                        lookup.add(key)
+            else:
+                del updated[self.resource_position(current, body.get("id"))]
+            if updated == current:
+                return self.view()
+            workspace["undo"].append(current)
+            workspace["redo"].clear()
+            workspace["resources"] = updated
+        workspace["dirty_since"] = timestamp(datetime.now(timezone.utc))
+        try:
+            self.persist()
+        except OSError:
+            workspace.clear()
+            workspace.update(previous)
+            raise
+        self.priority_cache.pop(workspace["id"], None)
+        return self.view()
+
+    @staticmethod
+    def resource_position(resources, item_id):
+        for position, item in enumerate(resources):
+            if item["id"] == item_id:
+                return position
+        raise UserError("This resource could not be found.")
+
+    def enqueue(self, workspace, body, automatic=False):
+        name = string_field(body, "name", 80)
+        smart = automatic or body.get("smart") is True
+        settings = workspace.get("settings", {})
+        job = {"id": uuid4().hex, "status": "Queued", "ahead": self.queue.qsize()}
+        self.jobs[job["id"]] = job
+        self.queue.put((job, workspace, name, deepcopy(workspace["resources"]), automatic, smart,
+                        deepcopy(workspace.get("activity", [])) if smart else [], settings.get("model", ""), model_provider(settings)))
+        return job.copy()
+
+    def save_worker(self):
+        while True:
+            job, workspace, name, resources, automatic, smart, activity, model, provider = self.queue.get()
+            original = deepcopy(resources)
+            ranking = self.rank(resources, activity, model, provider) if smart else "Manual"
+            with self.lock:
+                now = datetime.now(timezone.utc)
+                history = workspace["snapshots"]
+                if history:
+                    latest = datetime.fromisoformat(history[-1]["at"])
+                    now = max(now, latest + timedelta(microseconds=1))
+                saved = snapshot(name, resources, now)
+                saved.update(source="Automatic" if automatic else "Manual", ranking=ranking)
+                history.append(saved)
+                dirty = workspace.get("dirty_since")
+                if workspace["resources"] == original:
+                    workspace.pop("dirty_since", None)
+                try:
+                    self.persist()
+                except OSError:
+                    history.pop()
+                    if dirty:
+                        workspace["dirty_since"] = dirty
+                    job.update(status="Failed", message="Could not write the local snapshot file.")
+                else:
+                    self.indices[workspace["id"]].insert(saved["at"], saved)
+                    job.update(status="Saved", at=saved["at"])
+                self.queue.task_done()
+
+    def pairing_key(self, create=False):
+        with self.lock:
+            if self.pairing_file.is_file():
+                return self.pairing_file.read_text(encoding="ascii").strip()
+            if not create:
+                return ""
+            key = secrets.token_urlsafe(24)
+            self.pairing_file.write_text(key, encoding="ascii")
+            return key
+
+    def record_focus(self, workspace, source, resource_item, now, tick, limit, client=""):
+        key = (workspace["id"], source, client)
+        previous = self.signals.pop(key, None)
+        if previous:
+            visit, then = previous
+            elapsed = tick - then
+            if 0 <= elapsed <= limit:
+                visit["seconds"] += elapsed
+                visit["last"] = timestamp(now)
+                self.activity_dirty = True
+                if resource_item and resource_item["id"] == visit["resource"]:
+                    self.signals[key] = (visit, tick)
+                    return
+        if resource_item:
+            visit = {"resource": resource_item["id"], "name": resource_item["name"], "kind": resource_item["kind"],
+                     "source": source, "start": timestamp(now), "last": timestamp(now), "seconds": 0}
+            history = workspace.setdefault("activity", [])
+            history.append(visit)
+            del history[:-160]
+            self.signals[key] = (visit, tick)
+            self.activity_dirty = True
+
+    def browser_focus(self, body):
+        client = body.get("client", "")
+        client = client if isinstance(client, str) and re.fullmatch(r"[a-f0-9-]{16,36}", client) else ""
+        target = capture_url(body.get("url"))
+        with self.lock:
+            now, tick = datetime.now(timezone.utc), int(time.monotonic())
+            self.browser_seen = timestamp(now)
+            if client:
+                self.save_capture(client, body, "Browser", tick)
+            for workspace in self.projects:
+                if not workspace.get("settings", {}).get("track"):
+                    continue
+                matching = [item for item in workspace["resources"] if target and item["kind"] == "tab" and capture_url(item["target"]) == target]
+                self.record_focus(workspace, "Browser", matching[0] if len(matching) == 1 else None, now, tick, 68, client)
+        return {"ok": True}
+
+    def editor_focus(self, body):
+        client = string_field(body, "client", 36)
+        if not re.fullmatch(r"[a-f0-9-]{16,36}", client):
+            raise UserError("This editor session is not valid.")
+        with self.lock:
+            now, tick = datetime.now(timezone.utc), int(time.monotonic())
+            self.save_capture(client, body, "VS Code", tick)
+            active = self.capture_target("editor-file", body.get("active"))
+            for workspace in self.projects:
+                if not workspace.get("settings", {}).get("track"):
+                    continue
+                resources = workspace["resources"]
+                item = next((item for item in resources if active and item["kind"] == "editor-file"
+                             and os.path.normcase(item["target"]) == os.path.normcase(active)), None)
+                self.record_focus(workspace, "VS Code tab", item, now, tick, 40, client)
+        return {"ok": True}
+
+    @staticmethod
+    def capture_target(kind, target):
+        if kind == "tab":
+            return capture_url(target)
+        if isinstance(target, str) and 1 <= len(target) <= 4096 and not any(ord(char) < 32 for char in target):
+            try:
+                return str(local_path(target))
+            except UserError:
+                return ""
+        return ""
+
+    def save_capture(self, client, body, source, tick):
+        self.capture_sources = {key: value for key, value in self.capture_sources.items() if tick - value["tick"] <= 95}
+        key = (source, client)
+        if body.get("disconnect") is True:
+            self.capture_sources.pop(key, None)
+            return
+        items = []
+        rows = body.get("tabs", [])
+        kind = "tab" if source == "Browser" else "editor-file"
+        if isinstance(rows, list):
+            for row in rows[:500]:
+                if not isinstance(row, dict):
+                    continue
+                target = self.capture_target(kind, row.get("target"))
+                if target:
+                    parts = urlsplit(target) if kind == "tab" else None
+                    name = ((parts.hostname or "Browser tab") + (unquote(parts.path) if parts.path != "/" else "")) if parts else Path(target).name
+                    name = " ".join(name.split())[:80]
+                    group = row.get("group", 1)
+                    items.append({"kind": kind, "target": target, "name": name or kind,
+                                  "group": group if type(group) is int and 1 <= group <= 100 else 1})
+        profile = body.get("label", "")
+        label = " ".join(profile.split())[:30] if isinstance(profile, str) else ""
+        self.capture_sources[key] = {"source": source, "label": label or source, "tick": tick, "items": items}
+
+    def capture_view(self, source):
+        tick = int(time.monotonic())
+        with self.lock:
+            return {"groups": [{"label": value["label"], "items": value["items"]}
+                               for value in self.capture_sources.values() if value["source"] == source and tick - value["tick"] <= 95]}
+
+    def background_worker(self):
+        while True:
+            time.sleep(5)
+            try:
+                self.background_tick()
+            except OSError:
+                continue
+
+    def background_tick(self):
+        with self.lock:
+            tracking = any(item.get("settings", {}).get("track") for item in self.projects)
+        window = self.desktop.foreground() if tracking and self.desktop else None
+        with self.lock:
+            now, tick = datetime.now(timezone.utc), int(time.monotonic())
+            for workspace in self.projects:
+                settings = DEFAULTS | workspace.get("settings", {})
+                if settings["track"]:
+                    self.record_focus(workspace, "Windows", native_match(workspace["resources"], window), now, tick, 10)
+                if settings["auto"] and workspace["resources"]:
+                    self.check_automatic_save(workspace, settings, now, tick)
+                if settings.get("live") and workspace["resources"]:
+                    self.request_priorities(workspace)
+            if self.activity_dirty and tick - self.last_activity_write >= 30:
+                self.persist()
+                self.activity_dirty = False
+                self.last_activity_write = tick
+
+    def check_automatic_save(self, workspace, settings, now, tick):
+        delay = settings["minutes"] * 60
+        previous_attempt = self.auto_attempts.get(workspace["id"])
+        if previous_attempt is not None and tick - previous_attempt < delay:
+            return
+        dirty = workspace.get("dirty_since")
+        if dirty:
+            due = (now - datetime.fromisoformat(dirty)).total_seconds() >= delay
+        elif settings["track"] and workspace["snapshots"]:
+            checkpoint = datetime.fromisoformat(workspace["snapshots"][-1]["at"])
+            due = focused_since(workspace.get("activity", []), checkpoint) >= delay
+        else:
+            due = False
+        if due:
+            self.enqueue(workspace, {"name": "Automatic snapshot"}, automatic=True)
+            self.auto_attempts[workspace["id"]] = tick
+
+    def update_settings(self, workspace, body):
+        minutes, model = body.get("minutes"), body.get("model", "")
+        provider = model_provider(body)
+        if type(minutes) is not int or not 1 <= minutes <= 120:
+            raise UserError("Choose a delay from 1 to 120 minutes.")
+        if provider not in ("rules", "ollama", "nvidia"):
+            raise UserError("Choose a supported priority provider.")
+        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{0,100}", model):
+            raise UserError("Enter only the model ID. Put your API key in the terminal environment.")
+        if provider == "ollama" and (not model or "cloud" in model.lower()):
+            raise UserError("Enter the name of an installed local Ollama model.")
+        if provider == "nvidia":
+            model = self.nvidia_model(model)
+        elif provider == "rules":
+            model = ""
+        before = workspace.copy()
+        workspace["settings"] = {"track": body.get("track") is True, "auto": body.get("auto") is True, "live": body.get("live") is True,
+                                 "minutes": minutes, "model": model, "provider": provider}
+        if workspace["settings"]["auto"] and not before.get("settings", {}).get("auto"):
+            workspace["dirty_since"] = timestamp(datetime.now(timezone.utc))
+        try:
+            self.persist()
+        except OSError:
+            workspace.clear()
+            workspace.update(before)
+            raise
+        if not workspace["settings"]["track"]:
+            self.signals = {key: value for key, value in self.signals.items() if key[0] != workspace["id"]}
+        if before.get("settings") != workspace["settings"]:
+            self.priority_cache.pop(workspace["id"], None)
+        return self.view()
+
+    def provider_status(self, workspace, model=None):
+        settings = workspace.get("settings", {})
+        model = settings.get("model") if model is None else model
+        key_ready = bool(self.credentials.key or nvidia_key())
+        status = self.provider_checks.get(model) if key_ready else None
+        return {"nvidia_key_available": key_ready, "nvidia_default_model": NVIDIA_DEFAULT_MODEL,
+                "source": "Windows-protected" if self.credentials.key else "Environment" if key_ready else "None",
+                "state": status["state"] if status else "unverified" if key_ready else "missing",
+                "checked": status["checked"] if status else None, "error": status.get("error") if status else None}
+
+    def set_provider_check(self, model, state, error=None):
+        self.provider_checks[model] = {"state": state, "checked": timestamp(datetime.now(timezone.utc)), "error": error}
+
+    def rank(self, resources, activity, model, provider):
+        with self.lock:
+            key = self.credentials.key
+        method = rank_resources(resources, activity, model, provider, key)
+        if provider == "nvidia" and method in {"NVIDIA API", "Activity rules (model unavailable)"}:
+            with self.lock:
+                if key == self.credentials.key:
+                    if method == "NVIDIA API":
+                        self.set_provider_check(model, "connected")
+                    else:
+                        old_status = self.provider_checks.get(model, {})
+                        self.set_provider_check(model, "failed", old_status.get("error") or "Recent scoring failed. Use Test NVIDIA connection for details.")
+        return method
+
+    def request_priorities(self, workspace, force=False):
+        workspace_id = workspace["id"]
+        if workspace_id in self.priority_pending:
+            return {"queued": True}
+        previous = self.priority_cache.get(workspace_id)
+        if previous:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(previous["at"])).total_seconds()
+            if age < (5 if force else 90):
+                return {"queued": False, "priorities": previous}
+        if not workspace["resources"]:
+            raise UserError("Add at least one resource before scoring priorities.")
+        self.priority_pending.add(workspace_id)
+        original = deepcopy(workspace["resources"])
+        settings = dict(workspace.get("settings", {}))
+        activity = deepcopy(workspace.get("activity", []))
+        Thread(target=self.priority_worker, args=(workspace, original, settings, activity, self.credentials.key), daemon=True).start()
+        return {"queued": True}
+
+    def priority_worker(self, workspace, original, settings, activity, key):
+        ranked = deepcopy(original)
+        try:
+            method = self.rank(ranked, activity, settings.get("model", ""), model_provider(settings))
+            scores = {item["id"]: item["priority"] for item in ranked}
+            with self.lock:
+                if workspace["resources"] == original and workspace.get("settings", {}) == settings and key == self.credentials.key:
+                    self.priority_cache[workspace["id"]] = {"method": method, "scores": scores, "at": timestamp(datetime.now(timezone.utc))}
+        finally:
+            with self.lock:
+                self.priority_pending.discard(workspace["id"])
+
+    @staticmethod
+    def nvidia_model(model):
+        if model == "":
+            return NVIDIA_DEFAULT_MODEL
+        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+", model) or len(model) > 100:
+            raise UserError("Enter an NVIDIA model ID like nvidia/nemotron-3.5-lightning-30b-a3b.")
+        return model
+
+    def activity_view(self, workspace):
+        history = workspace.get("activity", [])
+        times = recent_times(history)
+        active = [{"id": item["id"], "name": item["name"], "kind": item["kind"], "target": item["target"], **times[item["id"]]}
+                  for item in workspace["resources"] if item["id"] in times]
+        active.sort(key=lambda item: item["seconds"], reverse=True)
+        catalog = [{key: item[key] for key in ("id", "name", "kind", "target")} for item in workspace["resources"]]
+        seen = {item["id"] for item in catalog}
+        for visit in reversed(history):
+            if visit["resource"] not in seen:
+                catalog.append({"id": visit["resource"], "name": visit["name"], "kind": visit["kind"], "target": ""})
+                seen.add(visit["resource"])
+        return {"totals": active, "resources": catalog, "resource_stats": times,
+                "visits": history[::-1], "browser_seen": self.browser_seen}
+
+    def compare(self, workspace, body):
+        before, left_visits = self.find_snapshot(workspace, body.get("before"))
+        after, right_visits = self.find_snapshot(workspace, body.get("after"))
+        left = {resource_key(item): item for item in before["resources"]}
+        right = {resource_key(item): item for item in after["resources"]}
+        added = [item for key, item in right.items() if key not in left]
+        removed = [item for key, item in left.items() if key not in right]
+        changed = [{"before": left[key], "after": item} for key, item in right.items() if key in left
+                   and any(item.get(field) != left[key].get(field) for field in ("name", "priority", "viewer", "prefer_existing"))]
+        return {"before": before, "after": after, "added": added, "removed": removed, "changed": changed,
+                "unchanged": len(right) - len(added) - len(changed), "visits": [left_visits, right_visits]}
+
+    def start_restore(self, workspace, body):
+        if any(run["status"] == "Running" for run in self.restores.values()):
+            raise UserError("A restore is already in progress.")
+        saved, visited = self.find_snapshot(workspace, body.get("at"))
+        preview = body.get("preview") is True
+        run = {"id": uuid4().hex, "workspace": workspace["id"], "name": saved["name"],
+               "status": "Running", "total": len(saved["resources"]), "preview": preview,
+               "visits": visited, "steps": []}
+        self.restores[run["id"]] = run
+        Thread(target=self.restore_worker, args=(run, deepcopy(saved["resources"])), daemon=True).start()
+        return deepcopy(run)
+
+    def restore_worker(self, run, resources):
+        heap = MaxHeap(resources)
+        while heap:
+            item = heap.pop()
+            outcome, message = "Previewed", ""
+            if not run["preview"]:
+                try:
+                    launch(item)
+                    outcome = "Launch requested"
+                except (UserError, OSError, RuntimeError, AttributeError) as error:
+                    outcome, message = "Failed", str(error)
+            with self.lock:
+                run["steps"].append({"resource": item, "outcome": outcome, "message": message,
+                                     "remaining": heap.remaining()})
+            time.sleep(0.3)
+        with self.lock:
+            run["status"] = "Complete"
+
+    def dispatch(self, route, body):
+        if route == "windows":
+            with self.lock:
+                self.find_project(body.get("workspace"))
+            if not self.desktop:
+                raise UserError("Open windows is available when the helper is running on Windows.")
+            try:
+                return {"windows": self.desktop.open_windows()}
+            except OSError:
+                raise UserError("Windows could not scan this desktop. Start ContextOS from your desktop session and refresh.") from None
+        if route in {"test-nvidia", "replace-nvidia"}:
+            with self.lock:
+                workspace = self.find_project(body.get("workspace"))
+                stored = self.credentials.key
+            model = self.nvidia_model(body.get("model", ""))
+            change = route == "replace-nvidia"
+            candidate = body.get("key") if change else stored
+            if change and (not isinstance(candidate, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", candidate)):
+                raise UserError("Paste a valid NVIDIA API key.")
+            try:
+                sample = [{"kind": "editor", "manual": 75, "seconds": 120, "visits": 2}]
+                if candidate:
+                    nvidia_scores(model, sample, candidate)
+                else:
+                    nvidia_scores(model, sample)
+            except NvidiaError as error:
+                if not change:
+                    with self.lock:
+                        if stored == self.credentials.key:
+                            self.set_provider_check(model, "failed", str(error))
+                raise UserError(str(error)) from None
+            with self.lock:
+                if change:
+                    try:
+                        self.credentials.replace(candidate)
+                    except OSError:
+                        raise UserError("Windows could not protect the key. You can still use the PowerShell environment method.") from None
+                    self.provider_checks.clear()
+                    self.priority_cache.clear()
+                elif stored != self.credentials.key:
+                    raise UserError("The key changed while the test was running. Test the new key again.")
+                self.set_provider_check(model, "connected")
+                return {"model": model, "status": self.provider_status(workspace, model)}
+        if route in {"pick-document", "document-viewers", "capture-explorer"}:
+            with self.lock:
+                self.find_project(body.get("workspace"))
+            if route == "capture-explorer":
+                try:
+                    return {"folders": explorer_locations()}
+                except OSError as error:
+                    raise UserError(str(error)) from None
+            try:
+                selected = pick_document() if route == "pick-document" else string_field(body, "target", 4096)
+            except (subprocess.SubprocessError, OSError, ValueError):
+                raise UserError("Windows could not open the file chooser. Enter the local file path instead.") from None
+            if not selected:
+                return {"selected": False}
+            path = local_path(selected)
+            if path.suffix.lower() not in DOCUMENT_SUFFIXES or not path.is_file():
+                raise UserError("Choose an existing PDF, DOCX, or DOC file.")
+            warning = ""
+            try:
+                windows = self.desktop.open_windows() if self.desktop else []
+            except OSError:
+                windows = []
+                warning = "Windows could not check for open viewers. You can still choose an installed viewer or the default app."
+            return {"selected": True, "target": str(path), "name": path.stem,
+                    "viewers": document_viewers(path, windows), "viewer_warning": warning}
+        with self.lock:
+            if route == "new-project":
+                name = string_field(body, "name", 60)
+                description = body.get("description", "")
+                if not isinstance(description, str) or len(description) > 140:
+                    raise UserError("The description can contain up to 140 characters.")
+                if any(item["name"].casefold() == name.casefold() for item in self.projects):
+                    raise UserError("A workspace already uses that name.")
+                workspace = project(name, description.strip(), [], [])
+                self.projects.append(workspace)
+                try:
+                    self.persist()
+                except OSError:
+                    self.projects.pop()
+                    raise
+                self.indices[workspace["id"]] = SnapshotIndex()
+                return {"id": workspace["id"], "state": self.view()}
+            workspace = self.find_project(body.get("workspace"))
+            if route in {"add", "edit", "remove", "undo", "redo", "load", "import-tabs", "import-resources"}:
+                return self.update_workspace(workspace, route, body)
+            if route == "activity":
+                return self.activity_view(workspace)
+            if route == "settings":
+                return self.update_settings(workspace, body)
+            if route == "provider-status":
+                return self.provider_status(workspace)
+            if route in {"capture-tabs", "capture-editor"}:
+                return self.capture_view("Browser" if route == "capture-tabs" else "VS Code")
+            if route == "refresh-priorities":
+                return self.request_priorities(workspace, force=True)
+            if route == "priority-status":
+                return {"queued": workspace["id"] in self.priority_pending,
+                        "priorities": self.priority_cache.get(workspace["id"]), "provider": self.provider_status(workspace)}
+            if route == "pairing":
+                return {"key": self.pairing_key(create=True)}
+            if route == "snapshot":
+                saved, visited = self.find_snapshot(workspace, body.get("at"))
+                return {"snapshot": saved, "visits": visited}
+            if route == "open-resource":
+                at = body.get("at")
+                resources = self.find_snapshot(workspace, at)[0]["resources"] if at else workspace["resources"]
+                item = resources[self.resource_position(resources, body.get("id"))]
+                try:
+                    launch(item)
+                except (OSError, RuntimeError, AttributeError):
+                    raise UserError("Windows could not open this resource.") from None
+                return {"ok": True}
+            if route == "save":
+                return self.enqueue(workspace, body)
+            if route == "compare":
+                return self.compare(workspace, body)
+            if route == "restore":
+                if body.get("at") == "latest":
+                    newest = next(self.indices[workspace["id"]].newest_first(), None)
+                    if not newest:
+                        raise UserError("Save a snapshot first.")
+                    body = body | {"at": newest["at"]}
+                return self.start_restore(workspace, body)
+            if route == "teleport":
+                if any(run["status"] == "Running" for run in self.restores.values()):
+                    raise UserError("A restore is already in progress.")
+                at = body.get("at")
+                if at == "latest":
+                    newest = next(self.indices[workspace["id"]].newest_first(), None)
+                    if not newest:
+                        raise UserError("Save a snapshot first.")
+                    at = newest["at"]
+                updated = self.update_workspace(workspace, "load", {"at": at})
+                return {"state": updated, "at": at, "run": self.start_restore(workspace, {"at": at})}
+            raise UserError("Unknown action.")
+
+    def document_path(self, params):
+        with self.lock:
+            workspace = self.find_project(params.get("workspace", [None])[0])
+            saved_at = params.get("at", [None])[0]
+            resources = self.find_snapshot(workspace, saved_at)[0]["resources"] if saved_at else workspace["resources"]
+            position = self.resource_position(resources, params.get("id", [None])[0])
+            item = resources[position]
+        if item["kind"] not in {"pdf", "document"}:
+            raise UserError("Choose a saved document.")
+        path = local_path(item["target"]).resolve()
+        local_path(str(path))
+        if path.suffix.lower() not in DOCUMENT_SUFFIXES or not path.is_file():
+            raise UserError("The saved document is unavailable.")
+        return path
+
+    def pdf_preview(self, params):
+        path = self.document_path(params)
+        if path.suffix.lower() != ".pdf":
+            raise UserError("Choose a PDF resource.")
+        with path.open("rb") as stream:
+            contents = stream.read(32 * 1024 * 1024 + 1)
+        if len(contents) > 32 * 1024 * 1024 or b"%PDF-" not in contents[:1024]:
+            raise UserError("Open this PDF in your desktop viewer to see it.")
+        return contents
+
+
+DEMO_PAGES = {
+    "dashboard": ("Vigilant dashboard", "Local demo", "Vigilant shows the health of a sample backend. This page is bundled with ContextOS for offline restores."),
+    "reference": ("API reference", "Vigilant", "GET /health checks service availability. GET /events lists recent events. These are example routes for the demo."),
+    "issues": ("Issue board", "Vigilant", "Open issue 12: Add a release notes page to the dashboard workspace."),
+    "releases": ("Release notes", "Vigilant", "This is the tab added between the first and second snapshots."),
+    "lab": ("Heap exercises", "DSA Lab", "Insert 20, 70, and 40 into a max heap. Predict the order in which the three values will come out."),
+}
+
+DEMO_DETAILS = {
+    "dashboard": '''<div class="demo-stats"><div><strong>3</strong> monitored services</div><div><strong>3/3</strong> healthy</div><div><strong>42 ms</strong> sample response</div></div>
+      <section class="demo-data"><h2>Service health</h2><ul><li>Web dashboard <span>Healthy</span></li><li>Backend API <span>Healthy</span></li><li>Event store <span>Healthy</span></li></ul></section>
+      <div class="demo-links"><a class="button" href="/demo/reference">API reference</a><a class="button" href="/demo/issues">Issue board</a></div>''',
+    "reference": '''<div class="demo-data"><h2>Endpoints</h2><details open><summary>GET /health</summary><p>Returns service availability. Example response: status is healthy.</p></details><details><summary>GET /events</summary><p>Returns the latest backend events in timestamp order.</p></details></div>''',
+    "issues": '''<div class="demo-data"><h2>Open issues</h2><details open><summary>No. 12 · Add release notes</summary><p>Capture the release notes tab in a second workspace snapshot.</p><a href="/demo/releases">Open release notes</a></details><details><summary>No. 13 · Validate the restore order</summary><p>Use the five-resource snapshot to verify the max heap order.</p></details></div>''',
+    "releases": '''<div class="demo-data"><h2>Dashboard demo release</h2><ul><li>Offline dashboard pages <span>Available</span></li><li>Snapshot comparison <span>Available</span></li><li>Restore walkthrough <span>Available</span></li></ul></div>''',
+    "lab": '''<div class="demo-data"><h2>Max-heap exercise</h2><details><summary>Show the result</summary><p>The removal order is 70, 40, then 20.</p></details></div>''',
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def valid_host(self):
+        return self.headers.get("Host") == urlsplit(self.server.app.origin).netloc
+
+    def send(self, status, payload, media="application/json; charset=utf-8", embeddable=False, cors=None):
+        if not isinstance(payload, bytes):
+            payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        ancestors = "'self'" if embeddable else "'none'"
+        self.send_header("Content-Security-Policy", f"default-src 'self'; frame-src http: https:; base-uri 'none'; frame-ancestors {ancestors}; form-action 'self'")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", cors)
+            self.send_header("Access-Control-Allow-Methods", "POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-ContextOS-Key")
+            self.send_header("Vary", "Origin")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        if not self.valid_host():
+            self.send(403, {"error": "Use the local ContextOS address."})
+            return
+        url = urlsplit(self.path)
+        path = url.path
+        app = self.server.app
+        static = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+                  "/select-menu.js": ("select-menu.js", "text/javascript"),
+                  "/theme.js": ("theme.js", "text/javascript"),
+                  "/styles.css": ("styles.css", "text/css"), "/favicon.svg": ("favicon.svg", "image/svg+xml")}
+        if path in static:
+            filename, media = static[path]
+            self.send(200, (ROOT / "web" / filename).read_bytes(), media + "; charset=utf-8")
+        elif path == "/api/state":
+            self.send(200, app.view())
+        elif path == "/api/pdf-preview":
+            try:
+                payload = app.pdf_preview(parse_qs(url.query))
+            except (UserError, OSError) as error:
+                self.send(404, str(error).encode("utf-8"), "text/plain; charset=utf-8", embeddable=True)
+            else:
+                self.send(200, payload, "application/pdf", embeddable=True)
+        elif path == "/api/word-preview":
+            try:
+                document = app.document_path(parse_qs(url.query))
+                if document.suffix.lower() != ".docx":
+                    raise UserError("Open this document in its desktop app to view it.")
+                payload = word_text(document)
+                self.send(200, {"text": payload})
+            except (UserError, OSError, BadZipFile, KeyError, ParseError):
+                self.send(404, {"error": "A text preview is unavailable. Open the document in its desktop app."})
+        elif path.startswith(("/api/jobs/", "/api/restores/")):
+            _, _, kind, item_id = path.split("/", 3)
+            with app.lock:
+                item = deepcopy((app.jobs if kind == "jobs" else app.restores).get(item_id))
+            self.send(200, item) if item else self.send(404, {"error": "This request could not be found."})
+        elif path.startswith("/demo/") and path[6:] in DEMO_PAGES:
+            title, group, copy = DEMO_PAGES[path[6:]]
+            template = (ROOT / "web" / "demo.html").read_text(encoding="utf-8")
+            theme = "dark" if parse_qs(url.query).get("theme") == ["dark"] else "light"
+            html = (template.replace("{{title}}", title).replace("{{group}}", group).replace("{{copy}}", copy)
+                    .replace("{{details}}", DEMO_DETAILS[path[6:]]).replace("{{theme}}", theme))
+            self.send(200, html.encode("utf-8"), "text/html; charset=utf-8", embeddable=True)
+        else:
+            self.send(404, {"error": "Page not found."})
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin", "")
+        if self.valid_host() and self.path == "/api/browser-focus" and EXTENSION_ORIGIN.fullmatch(origin):
+            self.send(204, b"", cors=origin)
+        else:
+            self.send(403, {"error": "This origin is not supported."})
+
+    def do_POST(self):
+        app = self.server.app
+        path = urlsplit(self.path).path
+        origin = self.headers.get("Origin", "")
+        extension = ((path == "/api/browser-focus" and (not origin or EXTENSION_ORIGIN.fullmatch(origin)))
+                     or (path == "/api/editor-focus" and not origin))
+        cors = origin if extension else None
+        if (not self.valid_host() or not (extension or origin == app.origin)
+                or self.headers.get_content_type() != "application/json"):
+            self.send(403, {"error": "Open ContextOS directly before making changes."})
+            return
+        if not path.startswith("/api/"):
+            self.send(404, {"error": "Page not found."})
+            return
+        if extension:
+            expected_key = app.pairing_key()
+            received_key = self.headers.get("X-ContextOS-Key", "")
+            if not expected_key or not received_key.isascii() or not secrets.compare_digest(received_key, expected_key):
+                self.send(403, {"error": "Pair this extension from Activity settings."}, cors=cors)
+                return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            limit = 1024 * 1024 if extension or path == "/api/import-resources" else 65536
+            if not 1 <= length <= limit:
+                raise ValueError
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            self.send(400, {"error": "Invalid request."})
+            return
+        try:
+            if extension:
+                result = app.browser_focus(body) if path == "/api/browser-focus" else app.editor_focus(body)
+            else:
+                result = app.dispatch(path[5:], body)
+        except UserError as error:
+            self.send(400, {"error": str(error)}, cors=cors)
+        except OSError:
+            self.send(500, {"error": "Could not write to ContextOS storage."})
+        else:
+            self.send(200, result, cors=cors)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", default=8765, type=int)
+    parser.add_argument("--data", type=Path, default=ROOT / "local-data" / "workspaces.json")
+    parser.add_argument("--open", action="store_true", help="Open the dashboard in the default browser.")
+    options = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        server.app = ContextOS(options.data, origin)
+        print(f"ContextOS is ready at {origin}. Press Ctrl+C to stop.", flush=True)
+        if options.open:
+            Timer(0.3, webbrowser.open, args=(origin,)).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            with server.app.lock:
+                if server.app.activity_dirty:
+                    server.app.persist()
+
+
+if __name__ == "__main__":
+    main()

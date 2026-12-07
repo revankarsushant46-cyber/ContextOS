@@ -1,0 +1,16 @@
+{
+  "name": "contextos-capture",
+  "displayName": "ContextOS Capture",
+  "publisher": "contextos-local",
+  "version": "1.0.0",
+  "description": "Share open local file tabs and focused tab changes with your local ContextOS helper.",
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Other"],
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {"commands": [
+    {"command": "contextos.pair", "title": "ContextOS: Pair VS Code"},
+    {"command": "contextos.disconnect", "title": "ContextOS: Disconnect VS Code"}
+  ]}
+}

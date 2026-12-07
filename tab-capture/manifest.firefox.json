@@ -1,0 +1,11 @@
+{
+  "name": "ContextOS Tab Capture",
+  "description": "Share selected browser activity with the local ContextOS helper.",
+  "version": "1.2.0",
+  "manifest_version": 3,
+  "permissions": ["tabs", "storage", "alarms", "idle"],
+  "optional_host_permissions": ["http://127.0.0.1/*"],
+  "background": {"scripts": ["privacy.js", "activity.js"]},
+  "action": {"default_popup": "popup.html"},
+  "browser_specific_settings": {"gecko": {"id": "contextos-tab-capture@local.contextos"}}
+}

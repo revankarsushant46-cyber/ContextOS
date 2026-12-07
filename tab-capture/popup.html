@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ContextOS Tab Capture</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>ContextOS Tab Capture</h1>
+  <p>Pair each browser profile you want to include in the dashboard.</p>
+  <section>
+    <h2>Local tab activity</h2>
+    <p>Pair with ContextOS to count focused time for tabs in a tracked workspace. Private windows are excluded.</p>
+    <form id="pair">
+      <label for="pairing">Pairing key</label>
+      <input id="pairing" name="key" required autocomplete="off" spellcheck="false">
+      <button type="submit">Connect</button>
+    </form>
+    <button type="button" id="disconnect" hidden>Disconnect</button>
+    <div id="capture-controls" hidden>
+      <label for="browser-label">Browser or profile label</label>
+      <input id="browser-label" maxlength="30" placeholder="e.g. Edge college profile">
+      <label><input id="share-tabs" type="checkbox"> Share eligible open tabs with ContextOS</label>
+      <button type="button" id="send-now">Refresh tab list</button>
+    </div>
+    <p id="connection" role="status"></p>
+  </section>
+</body>
+</html>

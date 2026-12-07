@@ -1,0 +1,15 @@
+:root { color-scheme: light; --surface: #ebf9f8; --ink: #083538; --muted: #3d6268; --line: #a8d3d0; --focus: #00776c; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --surface: #10353b; --ink: #f1fffd; --muted: #a6d4d4; --line: #4b8689; --focus: #58efd3; }
+}
+body { width: 280px; margin: 16px; color: var(--ink); background: var(--surface); font: 14px 'Corbel', 'Segoe UI', Arial, sans-serif; }
+h1 { font: 700 20px 'Candara', 'Segoe UI', Arial, sans-serif; } h2 { font-size: 15px; }
+p { color: var(--muted); line-height: 1.5; }
+section { border-top: 1px solid var(--line); }
+form { display: grid; gap: 7px; }
+#capture-controls { display: grid; gap: 8px; margin: 9px 0 0; }
+input { min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; font: inherit; }
+input[type="checkbox"] { accent-color: var(--focus); }
+button { padding: 7px 12px; border: 0; border-radius: 9px; background: #b4ff88; color: #083c36; font: inherit; font-weight: 700; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+[hidden] { display: none !important; }

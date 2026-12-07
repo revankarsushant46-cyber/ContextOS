@@ -1,0 +1,10 @@
+{
+  "name": "ContextOS Tab Capture",
+  "description": "Share eligible open tabs and focus changes with your local ContextOS helper.",
+  "version": "1.2.0",
+  "manifest_version": 3,
+  "permissions": ["tabs", "storage", "alarms", "idle"],
+  "optional_host_permissions": ["http://127.0.0.1/*"],
+  "background": {"service_worker": "activity.js"},
+  "action": {"default_popup": "popup.html"}
+}

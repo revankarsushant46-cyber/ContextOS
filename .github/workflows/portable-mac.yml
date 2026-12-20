@@ -1,0 +1,91 @@
+name: Portable Mac beta
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portable-mac.yml', 'tools/build_mac.py', 'mac_desktop.py', 'Start ContextOS.command']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/build_mac.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-portable
+          path: ../ContextOS-macOS.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-portable
+      - name: Test extracted runtime, helper, desktop API and offline recovery
+        run: |
+          set -eu
+          ditto -x -k ContextOS-macOS.zip "test folder"
+          cd "test folder/ContextOS"
+          test -x "Start ContextOS.command"
+          sh -n "Start ContextOS.command"
+          py="runtime/$(uname -m)/bin/python3.13"
+          cp -R ../../tests app/tests
+          "$py" -EsB app/tests/verify_macos.py
+          "$py" -EsB app/tests/verify_vault.py --web
+          "$py" -EsB app/contextos.py --port 18765 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:18765/ | grep -q ContextOS
+
+  publish:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.repository == 'revankarsushant46-cyber/ContextOS'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-portable
+      - name: Publish beta 2 once, preserving the original Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag=v2.0.0-beta.2
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release download v2.0.0-beta.1 --pattern ContextOS-Windows-x64.zip
+          echo '195a0d81e6bc3a8041aa62aa47272773d580fca216450175924168dbe5b0d011  ContextOS-Windows-x64.zip' | sha256sum -c -
+          cat > notes.md <<'EOF'
+          Download the ZIP for your computer under **Assets** and extract it completely.
+
+          - **macOS (Apple silicon and Intel)** — Double-click **Start ContextOS.command** in Finder.
+          - **Windows x64** — Choose **Extract All**, then run **Start ContextOS.cmd**. This is the unchanged Windows beta 1 package.
+
+          Keep the terminal open. The local dashboard opens at http://127.0.0.1:8765/. In Vigilant, save the research notes under Keep offline, then try Offline recovery → Save copy.
+
+          Both ZIPs include Python and Playwright. Chrome or Edge is required for optional web capture. These are unsigned beta builds. The Mac build is not notarized. Follow your device security policy. Share only the original ZIP, since extracted folders contain local workspace data.
+
+          **SHA-256**
+
+          EOF
+          sha256sum ContextOS-*.zip | sed 's/^/    /' >> notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "ContextOS 2.0 Beta 2 for Mac and Windows" --notes-file notes.md ContextOS-*.zip

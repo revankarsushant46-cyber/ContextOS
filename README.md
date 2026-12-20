@@ -2,9 +2,19 @@
 
 ContextOS saves a project’s folder, browser tabs, PDFs, and terminal working directories as a timestamped snapshot. Time Machine compares snapshots, and the Windows helper opens saved resources in priority order.
 
+## Download for Windows x64
+
+**[Download ContextOS 2.0 Beta 1 — portable ZIP (56 MiB)](undefined)** · [Release notes and checksum](https://github.com/revankarsushant46-cyber/ContextOS/releases/tag/v2.0.0-beta.1)
+
+1. Right-click the downloaded ZIP and select **Extract All**.
+2. Open the extracted **ContextOS** folder and double-click **Start ContextOS.cmd**. Leave the console open.
+3. Try **Vigilant → Save snapshot**. Tick **Vigilant research notes** under **Keep offline**, save, then choose **Offline recovery → Save copy**.
+
+This unsigned beta includes Python and Playwright. Use Chrome or Edge for web capture. No API key is needed for the demo. Keep your extracted folder private once you start saving personal workspaces. GitHub’s **Code → Download ZIP** provides the source for developers.
+
 [Next release plan](ROADMAP.md) covers faster window discovery, checks before restoring, smart priorities and moving workspaces to another laptop.
 
-## Start on Windows
+## Run from source on Windows
 
 1. Install Python 3.11 or newer if needed. The dashboard and local file vault use the Python standard library. Web capture has a separate one-time setup. When sharing the ZIP, have each person extract it first.
 2. Double-click `Start ContextOS.cmd` in File Explorer on the laptop whose windows you want to capture. The dashboard opens in your default browser at `http://127.0.0.1:8765/`.

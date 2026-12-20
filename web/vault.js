@@ -24,7 +24,7 @@ function archiveChoices(project) {
     ${pages.length ? `<label class="field">Public page<select name="offline-page"><option value="">No webpage copy</option>
       ${pages.map(pageOption).join('')}</select>
       <small>Save a reader PDF, text and image. Signed-in content and external media are excluded.</small>
-      ${state.captureInstalled === false ? '<small class="vault-issue">Run Install Web Capture.cmd in this folder once for webpage copies, then refresh.</small>' : ''}</label>
+      ${state.captureInstalled === false ? state.mac ? '<small class="vault-issue">Use the Mac ZIP with Chrome or Edge to save webpages.</small>' : '<small class="vault-issue">Run Install Web Capture.cmd in this folder once for webpage copies, then refresh.</small>' : ''}</label>
       <small id="capture-target"></small>` : ''}
     </section>`;
 }

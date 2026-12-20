@@ -1,3 +1,4 @@
 *.pdf binary
 *.vsix binary
 *.zip binary
+*.command text eol=lf

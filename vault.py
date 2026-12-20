@@ -62,6 +62,8 @@ def stage_page(url, folder, demo):
     except subprocess.TimeoutExpired:
         raise VaultError("Page capture timed out. Try a smaller page.") from None
     if result.returncode == 2:
+        if sys.platform == "darwin":
+            raise VaultError("Use the Mac ZIP with Chrome or Edge installed for web capture.")
         raise VaultError("Run Install Web Capture.cmd and check Chrome or Edge is installed.")
     if result.returncode:
         raise VaultError("Could not render this public page. Check connectivity and the URL.")

@@ -1,16 +1,27 @@
 # ContextOS
 
-ContextOS saves a project’s folder, browser tabs, PDFs, and terminal working directories as a timestamped snapshot. Time Machine compares snapshots, and the Windows helper opens saved resources in priority order.
+ContextOS saves a project’s folders, browser tabs, documents and terminal working directories in a timestamped snapshot. Time Machine compares snapshots. The local helper reopens resources in priority order.
 
-## Download for Windows x64
+## Download and run
 
-**[Download ContextOS 2.0 Beta 1 — portable ZIP (56 MiB)](undefined)** · [Release notes and checksum](https://github.com/revankarsushant46-cyber/ContextOS/releases/tag/v2.0.0-beta.1)
+| Computer | Portable ZIP | After extraction |
+| --- | --- | --- |
+| macOS · Apple silicon and Intel | [Download for Mac](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.0.0-beta.2/ContextOS-macOS.zip) | In Finder, double-click **Start ContextOS.command** |
+| Windows x64 | [Download for Windows](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.0.0-beta.1/ContextOS-Windows-x64.zip) | Choose **Extract All**, then double-click **Start ContextOS.cmd** |
 
-1. Right-click the downloaded ZIP and select **Extract All**.
-2. Open the extracted **ContextOS** folder and double-click **Start ContextOS.cmd**. Leave the console open.
-3. Try **Vigilant → Save snapshot**. Tick **Vigilant research notes** under **Keep offline**, save, then choose **Offline recovery → Save copy**.
+Use the ZIP for your computer. Both include Python and Playwright. GitHub’s **Code → Download ZIP** contains source only. These are unsigned test builds. The Mac build is not notarized and macOS may block it. Follow your device’s security policy.
 
-This unsigned beta includes Python and Playwright. Use Chrome or Edge for web capture. No API key is needed for the demo. Keep your extracted folder private once you start saving personal workspaces. GitHub’s **Code → Download ZIP** provides the source for developers.
+1. Extract to a writable local folder. Run the launcher above and leave its terminal open. The dashboard opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Control+C in the terminal to stop.
+2. In **Vigilant → Save snapshot**, tick **Vigilant research notes** under **Keep offline** and save. Try **Offline recovery → Save copy** with Wi-Fi off.
+3. Chrome or Edge is needed for optional web capture. VS Code is needed for editor restore. The sample PDF demo needs neither an API key nor an extension.
+
+Keep the extracted folder private. Local history and unencrypted copies live under `app/local-data`. Share the original ZIP. Back up important files separately.
+
+### On a Mac
+
+**Open windows** lists running apps by bundle. Finder may request Automation permission for folder discovery. You can also choose folders manually. Focus tracking identifies the frontmost app without reading window titles. Choose the default document viewer or a listed app. Terminal opens in the saved folder. Windows-specific document title matching and protected API key storage are unavailable on Mac. For optional NVIDIA support, set `CONTEXTOS_NVIDIA_API_KEY` in Terminal and run the launcher from that session.
+
+For development, use Python 3.11+ and run `python3 contextos.py --open` in the source folder. For optional web capture, install Playwright in the same Python environment. Run `python3 tests/verify_macos.py` and `python3 tests/verify_vault.py` to check the helper. To build the dual-architecture ZIP from a Git checkout, run `python3 tools/build_mac.py`. The builder checks the downloaded runtime and wheel hashes.
 
 [Next release plan](ROADMAP.md) covers faster window discovery, checks before restoring, smart priorities and moving workspaces to another laptop.
 

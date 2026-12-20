@@ -13,7 +13,9 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
+import mac_desktop
 from threading import RLock, Thread, Timer
 import time
 from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
@@ -30,6 +32,7 @@ from vault import Vault, VaultError, eligible, stage_file, stage_page
 from structures import MaxHeap, SnapshotIndex, workspace_tree
 
 
+MAC = sys.platform == "darwin"
 ROOT = Path(__file__).resolve().parent
 KINDS = {"editor", "editor-file", "tab", "pdf", "document", "terminal", "application", "explorer"}
 DOCUMENT_SUFFIXES = {".pdf", ".doc", ".docx"}
@@ -88,6 +91,10 @@ def local_path(value):
     return candidate
 
 
+def installed_application(path):
+    return mac_desktop.bundle(path) if MAC else path.suffix.lower() == ".exe" and path.is_file()
+
+
 def clean_resource(body):
     kind = body.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
@@ -111,12 +118,14 @@ def clean_resource(body):
             if suffix not in DOCUMENT_SUFFIXES:
                 raise UserError("Choose a PDF, DOCX, or DOC file.")
             kind = "pdf" if suffix == ".pdf" else "document"
-        if kind == "application" and Path(target).suffix.lower() != ".exe":
+        if kind == "application" and MAC and not mac_desktop.bundle(Path(target)):
+            raise UserError("Choose an installed .app bundle.")
+        if kind == "application" and not MAC and Path(target).suffix.lower() != ".exe":
             raise UserError("Choose a Windows application ending in .exe.")
     item = resource(kind, name, target, priority)
     if kind in {"pdf", "document"} and body.get("viewer"):
         viewer = local_path(string_field(body, "viewer", 4096))
-        if viewer.suffix.lower() != ".exe" or not viewer.is_file():
+        if not installed_application(viewer):
             raise UserError("Choose an installed document viewer.")
         item["viewer"] = str(viewer)
         if body.get("prefer_existing") is True:
@@ -187,10 +196,12 @@ def check_resource(item):
         if kind == "application" and target.startswith(APP_PREFIX):
             return "Unverified", "Windows checks registration at launch"
         path = local_path(target)
+        if MAC and kind == "application":
+            return ("Ready", "App found") if mac_desktop.bundle(path) else ("Missing", "App unavailable")
         folder = kind in {"editor", "terminal", "explorer"}
         if not (path.is_dir() if folder else path.is_file()):
             return "Missing", "Folder unavailable" if folder else "File unavailable"
-        if item.get("viewer") and not local_path(item["viewer"]).is_file():
+        if item.get("viewer") and not installed_application(local_path(item["viewer"])):
             return "Missing", "Selected viewer unavailable"
         return "Ready", "Folder found" if folder else "File found"
     except (UserError, OSError, ValueError):
@@ -204,6 +215,10 @@ def launch(item):
             raise UserError("Could not open your default browser.")
         return
 
+    if MAC:
+        path = local_path(target).resolve()
+        viewer = local_path(item["viewer"]).resolve() if item.get("viewer") else None
+        return mac_desktop.launch(kind, path, viewer)
     if kind == "application" and target.startswith(APP_PREFIX):
         if not registered_app(target):
             raise UserError("This app is no longer registered with Windows. Reinstall it or choose another app.")
@@ -217,7 +232,7 @@ def launch(item):
         if item.get("viewer"):
             viewer = local_path(item["viewer"]).resolve()
             local_path(str(viewer))
-            if viewer.suffix.lower() != ".exe" or not viewer.is_file():
+            if not installed_application(viewer):
                 raise UserError("The selected viewer could not be found.")
             if item.get("prefer_existing") and os.name == "nt" and WindowsDesktop().focus_document(path, viewer):
                 return
@@ -289,7 +304,7 @@ class ContextOS:
         self.priority_pending = set()
         self.last_activity_write = time.monotonic()
         self.browser_seen = None
-        self.desktop = WindowsDesktop() if os.name == "nt" else None
+        self.desktop = mac_desktop.MacDesktop() if MAC else WindowsDesktop() if os.name == "nt" else None
         self.pairing_file = data_path.with_suffix(".pairing")
         self.indices = {}
         for workspace in self.projects:
@@ -327,7 +342,7 @@ class ContextOS:
         with self.lock:
             installed = ((ROOT / ".capture/playwright/sync_api/__init__.py").is_file()
                          or find_spec("playwright") is not None)
-            return {"capture_installed": installed, "projects": [{
+            return {"platform": "darwin" if MAC else sys.platform, "capture_installed": installed, "projects": [{
                 "id": item["id"], "name": item["name"], "description": item["description"],
                 "tree": workspace_tree(item["name"], item["resources"]).to_dict(),
                 "snapshots": [{"name": saved["name"], "at": saved["at"], "count": len(saved["resources"]),
@@ -660,7 +675,7 @@ class ContextOS:
             for workspace in self.projects:
                 settings = DEFAULTS | workspace.get("settings", {})
                 if settings["track"]:
-                    self.record_focus(workspace, "Windows", native_match(workspace["resources"], window), now, tick, 10)
+                    self.record_focus(workspace, "macOS" if MAC else "Windows", native_match(workspace["resources"], window), now, tick, 10)
                 if settings["auto"] and workspace["resources"]:
                     self.check_automatic_save(workspace, settings, now, tick)
                 if settings.get("live") and workspace["resources"]:
@@ -956,6 +971,8 @@ class ContextOS:
                 stored = self.credentials.key
             model = self.nvidia_model(body.get("model", ""))
             change = route == "replace-nvidia"
+            if MAC and change:
+                raise UserError("Set CONTEXTOS_NVIDIA_API_KEY in Terminal before starting ContextOS.")
             candidate = body.get("key") if change else stored
             if change and (not isinstance(candidate, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", candidate)):
                 raise UserError("Paste a valid NVIDIA API key.")
@@ -988,18 +1005,20 @@ class ContextOS:
                 self.find_project(body.get("workspace"))
             if route == "capture-explorer":
                 try:
-                    return {"folders": explorer_locations()}
+                    return {"folders": mac_desktop.folders() if MAC else explorer_locations()}
                 except OSError as error:
                     raise UserError(str(error)) from None
             try:
-                if route in {"pick-application", "pick-folder"}:
+                if MAC and route != "document-viewers":
+                    selected = mac_desktop.pick(route)
+                elif route in {"pick-application", "pick-folder"}:
                     if not self.desktop:
                         raise UserError("The chooser requires a Windows desktop.")
                     selected = pick_local_file(route)
                 else:
                     selected = pick_document() if route == "pick-document" else string_field(body, "target", 4096)
             except (subprocess.SubprocessError, OSError, ValueError):
-                raise UserError("Windows could not open the file chooser. Enter the local file path instead.") from None
+                raise UserError("Could not open the file chooser. Enter the local file path instead.") from None
             if not selected:
                 return {"selected": False}
             path = local_path(selected)
@@ -1008,11 +1027,14 @@ class ContextOS:
                     raise UserError("Choose an existing local folder.")
                 return {"selected": True, "target": str(path), "name": path.name or str(path)}
             if route == "pick-application":
-                if path.suffix.lower() != ".exe" or not path.is_file():
-                    raise UserError("Choose an existing Windows application ending in .exe.")
+                if not installed_application(path):
+                    raise UserError("Choose an installed .app bundle." if MAC else "Choose an existing Windows application ending in .exe.")
                 return {"selected": True, "target": str(path), "name": path.stem}
             if path.suffix.lower() not in DOCUMENT_SUFFIXES or not path.is_file():
                 raise UserError("Choose an existing PDF, DOCX, or DOC file.")
+            if MAC:
+                return {"selected": True, "target": str(path), "name": path.stem,
+                        "viewers": mac_desktop.viewers(path), "viewer_warning": "Choose an installed viewer or use the default app."}
             warning = ""
             try:
                 windows = self.desktop.open_windows() if self.desktop else []
@@ -1058,7 +1080,10 @@ class ContextOS:
                 return {"key": self.pairing_key(create=True)}
             if route == "vault-folder":
                 self.vault.exports.mkdir(parents=True, exist_ok=True)
-                os.startfile(self.vault.exports.resolve())
+                if MAC:
+                    mac_desktop.launch("explorer", self.vault.exports.resolve())
+                else:
+                    os.startfile(self.vault.exports.resolve())
                 return {"ok": True}
             if route in {"vault", "vault-pin", "vault-limit", "vault-copy"}:
                 saved, _ = self.find_snapshot(workspace, body.get("at"))
@@ -1098,7 +1123,7 @@ class ContextOS:
                 try:
                     launch(item)
                 except (OSError, RuntimeError, AttributeError):
-                    raise UserError("Windows could not open this resource.") from None
+                    raise UserError("Could not open this resource. Check the app and path.") from None
                 return {"ok": True}
             if route == "save":
                 return self.enqueue(workspace, body)

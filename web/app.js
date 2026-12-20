@@ -181,6 +181,17 @@ function syncThemeButton(button = document.querySelector('[data-action="theme"]'
 new MutationObserver(() => syncThemeButton()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 function setState(payload) {
+  state.mac = payload.platform === 'darwin';
+  if (state.mac) {
+    kinds.application.label = 'Mac app';
+    kinds.application.placeholder = '/Applications/YourApp.app';
+    kinds.explorer.label = 'Finder folder';
+    for (const kind of Object.values(kinds)) {
+      if (kind.placeholder.startsWith('C:\\')) {
+        kind.placeholder = '/Users/me/' + kind.placeholder.slice(3).replaceAll('\\', '/');
+      }
+    }
+  }
   state.captureInstalled = payload.capture_installed;
   state.projects = payload.projects;
   if (!workspace()) {
@@ -525,16 +536,16 @@ function showResource(item, current, initialKind = 'tab') {
     <label class="field">Type<select name="kind">${Object.entries(kinds).map(([key, value]) =>
       `<option value="${key}" ${key === kind ? 'selected' : ''}>${value.label}</option>`).join('')}</select></label>
     <label class="field">Name<input name="name" value="${escapeHtml(current?.name)}" maxlength="80" required autofocus></label>
-    <label class="field"><span id="location-label">${kind === 'tab' ? 'URL' : kind === 'application' ? 'App path or Windows app ID' : 'Local path'}</span><input name="target" value="${escapeHtml(current?.target)}" placeholder="${escapeHtml(kinds[kind].placeholder)}" maxlength="4096" required></label>
+    <label class="field"><span id="location-label">${kind === 'tab' ? 'URL' : kind === 'application' ? (state.mac ? 'Application path (.app)' : 'App path or Windows app ID') : 'Local path'}</span><input name="target" value="${escapeHtml(current?.target)}" placeholder="${escapeHtml(kinds[kind].placeholder)}" maxlength="4096" required></label>
     <div id="application-controls" ${kind === 'application' ? '' : 'hidden'}>${action('pick-application', 'Browse for an app', 'folder')}</div>
     <div class="document-controls" id="document-controls" hidden><div class="button-group">${action('choose-document', 'Browse files', 'folder')}${action('check-viewer', 'Find open viewer', 'monitor')}</div>
-      <label class="field">Open with<select name="viewer"><option value="">Windows default app</option>${current?.viewer ? `<option value="${escapeHtml(current.viewer)}" selected>${escapeHtml(current.viewer.split(/[\\/]/).pop())}</option>` : ''}</select></label>
-      <label class="check-field"><input type="checkbox" name="prefer_existing" ${current?.prefer_existing ? 'checked' : ''}> Use matching open window when available</label><div id="viewer-match" role="status"></div></div>
+      <label class="field">Open with<select name="viewer"><option value="">System default app</option>${current?.viewer ? `<option value="${escapeHtml(current.viewer)}" selected>${escapeHtml(current.viewer.split(/[\\/]/).pop())}</option>` : ''}</select></label>
+      <label class="check-field" ${state.mac ? 'hidden' : ''}><input type="checkbox" name="prefer_existing" ${current?.prefer_existing ? 'checked' : ''}> Use matching open window when available</label><div id="viewer-match" role="status"></div></div>
     <label class="field">Restore priority<input name="priority" type="number" min="0" max="100" step="1" value="${current?.priority ?? kinds[kind].priority}" required><small>Higher numbers open first. Use any whole number from 0 to 100.</small></label>`,
   `${current ? action('remove', 'Remove', '', 'danger', `data-id="${current.id}"`) : ''}${formButtons(current ? 'Save changes' : 'Add resource')}`);
   form.elements.kind.addEventListener('change', () => {
     const type = form.elements.kind.value;
-    form.querySelector('#location-label').textContent = type === 'tab' ? 'URL' : type === 'application' ? 'App path or Windows app ID' : 'Local path';
+    form.querySelector('#location-label').textContent = type === 'tab' ? 'URL' : type === 'application' ? (state.mac ? 'Application path (.app)' : 'App path or Windows app ID') : 'Local path';
     form.elements.target.placeholder = kinds[type].placeholder;
     if (!current) form.elements.priority.value = kinds[type].priority;
     form.querySelector('#application-controls').hidden = type !== 'application';
@@ -597,6 +608,7 @@ function statusText(info) {
   if (info.state === 'connected') return `Connected · ${info.source} · checked ${localDate(info.checked)}`;
   if (info.state === 'failed') return info.error || 'Connection failed.';
   if (info.nvidia_key_available) return `Key available · ${info.source}. Test the selected model to connect.`;
+  if (state.mac) return 'Set CONTEXTOS_NVIDIA_API_KEY in Terminal and start the launcher from that session.';
   return 'Set CONTEXTOS_NVIDIA_API_KEY in PowerShell or enter a key below.';
 }
 
@@ -676,6 +688,7 @@ function showSettings(item) {
       ? 'Leave blank to use the default model. NVIDIA receives resource types, assigned priorities and numeric focus totals.'
       : 'Ollama runs on this PC. The model receives resource types, assigned priorities and numeric focus totals.';
     form.querySelector('[data-action="test-nvidia"]').disabled = !nvidia || !status?.nvidia_key_available;
+    form.querySelector('[data-action="toggle-nvidia-key"]').hidden = state.mac;
     form.querySelector('[data-action="toggle-nvidia-key"]').lastChild.textContent = status?.nvidia_key_available ? 'Replace API key' : 'Connect API key';
   }
   provider.addEventListener('change', () => {
@@ -777,9 +790,9 @@ async function showCapturePicker(item, mode) {
   const title = browser ? 'Import open browser tabs' : 'Open apps and tabs';
   const sources = browser ? [{ route: 'capture-tabs', label: 'Paired browsers', empty: 'Pair a browser profile and enable tab sharing.' }]
     : [
-      { route: 'windows', label: 'Windows apps', empty: 'Open an app on this desktop or browse for an app.' },
+      { route: 'windows', label: state.mac ? 'Mac apps' : 'Windows apps', empty: 'Open an app on this desktop or browse for an app.' },
       { route: 'capture-editor', label: 'VS Code', empty: 'Pair the VS Code extension and open a local file.' },
-      { route: 'capture-explorer', label: 'File Explorer', empty: 'Open a local folder or choose one manually.' },
+      { route: 'capture-explorer', label: state.mac ? 'Finder' : 'File Explorer', empty: 'Open a local folder or choose one manually.' },
     ];
   const note = browser ? 'Choose tabs shared by paired profiles. Private windows, queries, fragments and common sensitive routes are excluded.'
     : 'Choose apps, individual files from paired VS Code windows, or local folders. For browser tabs, use Import tabs.';
@@ -818,7 +831,7 @@ async function showCapturePicker(item, mode) {
         nested.get(entry.group).push(entry);
       }
       return `<details class="capture-group" open><summary>${escapeHtml(group.label)} <span>${count(group.items.length, 'resource')}</span></summary>${Array.from(nested, ([number, rows]) => {
-        const label = browser ? 'Browser window ' + number : rows[0].kind === 'editor-file' ? 'Editor group ' + number : 'Explorer window ' + number;
+        const label = browser ? 'Browser window ' + number : rows[0].kind === 'editor-file' ? 'Editor group ' + number : (state.mac ? 'Finder window ' : 'Explorer window ') + number;
         const list = rows.map(entry => {
           const index = entries.push({ kind: entry.kind, target: entry.target, name: entry.name.slice(0, 80), priority: kinds[entry.kind].priority }) - 1;
           const hint = entry.suggested ? `<small>Suggested from ${count(entry.count, 'window title')}. Reopens the app only.</small>` : '';
@@ -921,7 +934,7 @@ async function showCapturePicker(item, mode) {
 function capturedGroups(route, result) {
   if (route === 'capture-tabs') return result.groups;
   if (route === 'capture-editor') return result.groups.map(group => ({ ...group, label: `VS Code · ${group.label}` }));
-  if (route === 'windows') return [{ label: 'Windows apps', items: result.windows.map(entry => ({
+  if (route === 'windows') return [{ label: state.mac ? 'Mac apps' : 'Windows apps', items: result.windows.map(entry => ({
     kind: 'application', group: 1, name: entry.app.slice(0, 80), target: entry.path,
     suggested: entry.suggested, count: Number(entry.count) || 1,
   })) }];
@@ -931,7 +944,7 @@ function capturedGroups(route, result) {
     if (!windows.has(key)) windows.set(key, windows.size + 1);
     return { kind: 'explorer', group: windows.get(key), name: entry.name || entry.path.split(/[\\/]/).pop() || entry.path, target: entry.path };
   });
-  return [{ label: 'File Explorer', items }];
+  return [{ label: state.mac ? 'Finder' : 'File Explorer', items }];
 }
 
 async function inspectSnapshot(item, at) {
@@ -1116,7 +1129,7 @@ async function refreshPriorities(item, button) {
 async function chooseDocument(form, browsing, button) {
   button.disabled = true;
   const note = form.querySelector('#viewer-match');
-  note.textContent = browsing ? 'Waiting for the Windows file chooser…' : 'Checking open windows…';
+  note.textContent = browsing ? 'Waiting for the file chooser…' : 'Checking open windows…';
   try {
     const reply = await api(browsing ? 'pick-document' : 'document-viewers', { workspace: state.workspaceId, target: form.elements.target.value });
     if (!form.isConnected) return;
@@ -1128,13 +1141,13 @@ async function chooseDocument(form, browsing, button) {
       if (!form.elements.name.value.trim()) form.elements.name.value = reply.name.slice(0, 80);
     }
     const previous = form.elements.viewer.value;
-    form.elements.viewer.innerHTML = '<option value="">Windows default app</option>' + reply.viewers.map(viewer =>
+    form.elements.viewer.innerHTML = '<option value="">System default app</option>' + reply.viewers.map(viewer =>
       `<option value="${escapeHtml(viewer.path)}">${escapeHtml(viewer.name)}${viewer.open ? ' · possible open match' : ''}</option>`).join('');
     if (reply.viewers.some(viewer => viewer.path === previous)) form.elements.viewer.value = previous;
     syncThemedSelect(form.elements.viewer);
     const matches = reply.viewers.filter(viewer => viewer.open);
-    note.innerHTML = matches.length ? `<p>Windows titles suggest this file may be open.</p><div class="button-group">${matches.map(viewer => action('connect-viewer', `Use open ${viewer.name}`, 'check', '', `data-viewer="${escapeHtml(viewer.path)}"`)).join('')}</div>`
-      : `<p>${escapeHtml(reply.viewer_warning || 'No matching open window was found. Choose an app above or keep the Windows default.')}</p>`;
+    note.innerHTML = matches.length ? `<p>Window titles suggest this file may be open.</p><div class="button-group">${matches.map(viewer => action('connect-viewer', `Use open ${viewer.name}`, 'check', '', `data-viewer="${escapeHtml(viewer.path)}"`)).join('')}</div>`
+      : `<p>${escapeHtml(reply.viewer_warning || 'No matching open window was found. Choose an app above or keep the system default.')}</p>`;
   } catch (error) {
     note.textContent = error.message;
   } finally {

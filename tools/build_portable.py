@@ -79,7 +79,7 @@ def build():
     version = f"python{sys.version_info.major}{sys.version_info.minor}"
     tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"]).decode().split("\0")
     files = {name for name in tracked if name.startswith(("web/", "demo/", "tab-capture/", "vs-code-capture/"))}
-    files.update({"activity.py", "capture_page.py", "contextos.py", "desktop_capture.py", "structures.py",
+    files.update({"activity.py", "capture_page.py", "contextos.py", "desktop_capture.py", "mac_desktop.py", "structures.py",
                   "vault.py", "web/vault.js", "README.md", "ContextOS Capture.vsix", "ContextOS Firefox Capture.zip"})
     with ZipFile(DEST.with_suffix(".tmp"), "w", ZIP_DEFLATED, compresslevel=5) as package:
         def write(path, name):

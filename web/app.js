@@ -27,6 +27,7 @@ const icons = {
   document: '<path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 5h6m-6 4h6"/>',
   edit: '<path d="m13 6 5 5M5 19l4-1L20 7l-4-4L5 14z"/>',
   undo: '<path d="m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
   redo: '<path d="m16 5 5 5-5 5m5-5H9a5 5 0 0 0 0 10"/>',
   folder: '<path d="M3 6h7l2 2h9v12H3z"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
@@ -180,6 +181,7 @@ function syncThemeButton(button = document.querySelector('[data-action="theme"]'
 new MutationObserver(() => syncThemeButton()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 function setState(payload) {
+  state.captureInstalled = payload.capture_installed;
   state.projects = payload.projects;
   if (!workspace()) {
     const saved = localStorage.getItem('contextos-workspace');
@@ -288,7 +290,7 @@ function snapshotsPanel(item) {
     ${item.snapshots.length ? `<div class="snapshot-list">${recent.map(saved => `
       <button type="button" class="snapshot${saved.at === selected ? ' selected' : ''}" data-action="pick" data-at="${saved.at}" aria-pressed="${saved.at === selected}">
         ${icon('snapshot', 'small')}<span class="snapshot-text"><span class="snapshot-name" title="${escapeHtml(saved.name)}">${escapeHtml(saved.name)}</span>
-        <small>${localDate(saved.at)} · ${count(saved.count, 'resource')}${saved.source === 'Automatic' ? ' · Auto' : ''}</small></span>${saved.at === selected ? icon('check', 'small') : ''}
+        <small>${localDate(saved.at)} · ${count(saved.count, 'resource')}${saved.source === 'Automatic' ? ' · Auto' : ''}${saved.attempted ? ' · ' + saved.offline + '/' + saved.attempted + ' offline' : ''}</small></span>${saved.at === selected ? icon('check', 'small') : ''}
       </button>`).join('')}</div>
       <div class="snapshot-actions">
         ${action('preview', 'Preview', 'eye', '', `aria-label="Preview restore order" ${disabled(anyRestoreRunning())}`)}
@@ -296,7 +298,11 @@ function snapshotsPanel(item) {
         ${actionsMenu('More snapshot actions', action('inspect-snapshot', 'Inspect snapshot', 'eye', 'flat')
           + action('load', 'Load working copy', 'arrow', 'flat')
           + action('teleport', 'Teleport to latest', 'zap', 'flat', `data-at="latest" ${disabled(anyRestoreRunning())}`))}
-      </div>` : ''}
+      </div>
+      ${demoMode ? '' : `<button type="button" class="button vault-entry" data-action="vault" aria-haspopup="dialog">
+        ${icon('lock', 'small')}<span>Offline recovery</span>
+        ${selectedSnapshot?.attempted ? `<small>${selectedSnapshot.offline}/${selectedSnapshot.attempted}</small>` : ''}
+        ${icon('arrow', 'small')}</button>`}` : ''}
   </section>`;
 }
 
@@ -305,14 +311,27 @@ function restoreContent(item) {
   if (!run) return '<p class="empty">Select a snapshot to preview or run its restore order. Higher priorities open first.</p>';
   const complete = run.status !== 'Running';
   const failed = run.steps.filter(step => step.outcome === 'Failed').length;
-  const label = failed && complete ? `${failed} failed` : run.status;
-  return `<div class="restore-status"><strong>${run.preview ? 'Preview' : 'Restore'} · ${escapeHtml(label)}</strong><span>${run.steps.length}/${run.total} popped</span></div>
+  const missing = run.steps.filter(step => step.outcome === 'Missing').length;
+  const stopped = run.status === 'Stopped';
+  const label = stopped ? 'Stopped' : !complete && run.stopping ? 'Stopping…' : complete && failed ? `${failed} failed` : complete && missing ? `${missing} missing` : run.status;
+  const options = !demoMode && run.at ? `data-run="${run.id}"` : '';
+  let control = '';
+  if (options && !complete && !run.preview) {
+    control = action('stop-restore', 'Stop pending', 'pause', '', options + ' ' + disabled(run.stopping));
+  } else if (options && run.status === 'Complete' && run.preview && run.total > missing) {
+    control = action('restore-available', missing ? 'Restore except missing' : 'Restore this snapshot', 'play', '', options);
+  } else if (options && !run.preview && (stopped || (run.status === 'Complete' && failed))) {
+    control = action('retry-restore', stopped ? 'Retry failed and pending' : 'Retry failed only', 'refresh', '', options);
+  }
+  return `<div class="restore-status"><strong>${run.preview ? 'Preview' : run.offline ? 'Offline recovery' : 'Restore'} · ${escapeHtml(label)}</strong><span>${run.steps.length}/${run.total} popped</span></div>
     <progress class="progress" value="${run.steps.length || Number(!run.total && complete)}" max="${run.total || 1}" aria-label="Restore progress"></progress>
+    ${control ? `<div class="restore-control">${control}</div>` : ''}
     ${run.steps.length ? `<ol class="steps">${run.steps.map((step, index) => `<li class="step">
       <span class="step-number">${String(index + 1).padStart(2, '0')}</span>
-      <span><strong>${escapeHtml(step.resource.name)}</strong><small class="${step.message ? 'failed' : ''}">${escapeHtml(step.message || `${step.outcome} · ${step.remaining} left in heap`)}</small></span>
+      <span><strong>${escapeHtml(step.resource.name)}</strong><small class="${['Failed', 'Missing'].includes(step.outcome) ? 'failed' : ''}">${escapeHtml(step.message ? step.outcome + ' · ' + step.message : `${step.outcome} · ${step.remaining} left in heap`)}</small></span>
       <span class="priority${step.resource.priority >= 75 ? ' high' : ''}" aria-label="Priority ${step.resource.priority}">${step.resource.priority}</span>
     </li>`).join('')}</ol>` : ''}
+    ${run.offline && complete ? action('vault-folder', 'Recovered files', 'folder', 'flat') : ''}
     <p class="lookup-note">${escapeHtml(run.name)} · AVL lookup visited ${count(run.visits, 'node')}</p>`;
 }
 
@@ -343,8 +362,8 @@ function compareContent(picks) {
   const line = (label, glyph, item, detail) => `<li class="diff-line ${label.toLowerCase()}"><span class="diff-icon">${icon(glyph, 'small')}</span><div><strong>${escapeHtml(item.name)}</strong><span class="diff-detail">${escapeHtml(detail)}</span></div><span class="diff-status">${label}</span></li>`;
   const added = result.added.map(item => line('Added', 'plus', item, item.target));
   const removed = result.removed.map(item => line('Removed', 'minus', item, item.target));
-  const changed = result.changed.map(({ before, after }) => {
-    const changes = [];
+  const changed = result.changed.map(({ before, after, content }) => {
+    const changes = content ? ['Archived content changed'] : [];
     if (before.name !== after.name) changes.push(`Name: ${before.name} → ${after.name}`);
     if (before.priority !== after.priority) changes.push(`Priority: ${before.priority} → ${after.priority}`);
     if (before.viewer !== after.viewer || before.prefer_existing !== after.prefer_existing) changes.push('Document viewer changed');
@@ -407,7 +426,7 @@ function refreshTimeline(item) {
         <h3>${escapeHtml(saved.name)}</h3>
         <small class="timeline-meta">${count(saved.count, 'resource')} · ${escapeHtml(saved.ranking)} priorities</small>
         <div class="timeline-node-bottom"><small class="timeline-connection">${icon('timeline', 'small')}${previous ? `Previous: ${escapeHtml(previous.name)}` : 'First saved version'}</small>
-          <div class="button-group">${action('inspect-snapshot', 'Inspect', 'eye', 'flat', `data-at="${saved.at}"`)}${action('teleport', 'Teleport', 'zap', current ? 'primary' : '', `data-at="${saved.at}" ${disabled(anyRestoreRunning())}`)}</div></div>
+          <div class="button-group">${saved.attempted ? action('vault', 'Offline', 'lock', 'flat', `data-at="${saved.at}"`) : ''}${action('inspect-snapshot', 'Inspect', 'eye', 'flat', `data-at="${saved.at}"`)}${action('teleport', 'Teleport', 'zap', current ? 'primary' : '', `data-at="${saved.at}" ${disabled(anyRestoreRunning())}`)}</div></div>
       </article></li>`);
   }
   target.innerHTML = `${Array.from(days, ([day, nodes]) => `<section class="timeline-day"><h3>${escapeHtml(day)}</h3><ol class="timeline-nodes">${nodes.join('')}</ol></section>`).join('') || '<p class="empty">No snapshots match that filter.</p>'}${entries.length > config.limit ? `<div class="timeline-more">${action('more-snapshots', `Show 30 more (${entries.length - config.limit} remaining)`, '', '')}</div>` : ''}`;
@@ -532,10 +551,17 @@ function showResource(item, current, initialKind = 'tab') {
 
 function showSave(item) {
   const form = openDialog('Save snapshot', `<p>Save the current workspace with ${count(resources(item).length, 'resource')}.</p>
-    <label class="field">Snapshot name<input name="name" required maxlength="80" placeholder="e.g. Ready for the demo" autofocus></label>
-    <label class="check-field"><input type="checkbox" name="smart" ${item.settings.track || item.settings.provider !== 'rules' ? 'checked' : ''}> <span><strong>Rank restore order using recent activity</strong><small>${item.settings.provider === 'nvidia' ? `NVIDIA · ${item.provider?.state === 'connected' ? 'Connected' : 'Connection unverified'}` : item.settings.provider === 'ollama' ? 'Local Ollama' : 'Activity rules'}. Saved priorities appear in the snapshot inspector.</small></span></label>`, formButtons('Save snapshot'));
+    <label class="field">Snapshot name<input name="name" autocomplete="off" required maxlength="80" placeholder="e.g. Ready for the demo" autofocus></label>
+    <label class="check-field"><input type="checkbox" name="smart" ${item.settings.track || item.settings.provider !== 'rules' ? 'checked' : ''}> <span><strong>Rank restore order using recent activity</strong><small>${item.settings.provider === 'nvidia' ? `NVIDIA · ${item.provider?.state === 'connected' ? 'Connected' : 'Connection unverified'}` : item.settings.provider === 'ollama' ? 'Local Ollama' : 'Activity rules'}. Saved priorities appear in the snapshot inspector.</small></span></label>${archiveChoices(item)}`, formButtons('Save snapshot'));
+  form.elements['offline-page']?.addEventListener('change', event => {
+    const target = resources(item).find(r => r.id === event.target.value)?.target || '';
+    form.querySelector('#capture-target').textContent = target.startsWith(location.origin + '/demo/')
+      ? 'Built-in demo page · Available locally' : target;
+  });
   submitForm(form, async fields => {
-    const job = await api('save', { name: fields.name, smart: fields.smart === 'on', workspace: item.id });
+    const archive = new FormData(form).getAll('offline-file');
+    if (fields['offline-page']) archive.push(fields['offline-page']);
+    const job = await api('save', { name: fields.name, smart: fields.smart === 'on', workspace: item.id, archive });
     state.jobs.set(item.id, (state.jobs.get(item.id) || 0) + 1);
     render();
     watchSave(item, job.id);
@@ -594,7 +620,8 @@ async function watchSave(item, id) {
       picks.before = updated.snapshots[updated.snapshots.findIndex(saved => saved.at === job.at) + 1]?.at;
       picks.comparison = undefined;
     }
-    toast('Snapshot saved.');
+    const partial = job.requested && job.archived !== job.requested;
+    toast(job.requested ? `Snapshot saved · ${job.archived}/${job.requested} offline. ${partial ? 'See Offline recovery for details.' : ''}` : 'Snapshot saved.', Boolean(partial));
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -610,7 +637,8 @@ function showStructures() {
     <dt>General tree</dt><dd>Groups each workspace into Code, Browser, Documents, and Apps.</dd>
     <dt>AVL tree</dt><dd>Indexes snapshots by timestamp. Time Machine reports how many nodes each lookup visited.</dd>
     <dt>Max heap</dt><dd>Pops the highest-priority resource first during a restore. Equal priorities follow their saved order.</dd>
-    <dt>Hash table</dt><dd>Detects duplicates and matches resources when comparing snapshots.</dd>
+    <dt>Hash table</dt><dd>Detects duplicate resources. The local vault uses SHA-256 keys to share identical file copies between snapshots.</dd>
+    <dt>LRU cache</dt><dd>A doubly linked list and hash table keep unpinned screenshots in access order. The oldest unused preview leaves first when space runs out.</dd>
     <dt>Two stacks</dt><dd>Undo and redo traverse working-copy edits separately from saved versions.</dd>
     <dt>FIFO queue</dt><dd>Saves manual and automatic snapshot requests in the order received.</dd>
     <dt>Smart priorities</dt><dd>Suggests scores before saving. The binary max heap still decides what to open first.</dd>
@@ -622,7 +650,7 @@ function showSettings(item) {
   const providers = [['rules', 'Activity rules'], ['ollama', 'Local Ollama'], ['nvidia', 'NVIDIA API']];
   const form = openDialog('Smart saves', `
     <label class="check-field"><input type="checkbox" name="track" ${prefs.track ? 'checked' : ''}> <span><strong>Track focused time for saved resources</strong><small>Records focus sessions on this PC. It skips private tabs and ignores typing and page contents.</small></span></label>
-    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Saves after edits settle or enough new focused time is recorded.</small></span></label>
+    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Saves workspace references after edits settle or focus time accumulates. Use Save snapshot to archive content.</small></span></label>
     <label class="field">Auto-save threshold in minutes<input type="number" name="minutes" min="1" max="120" required value="${prefs.minutes}"></label>
     <label class="check-field"><input type="checkbox" name="live" ${prefs.live ? 'checked' : ''}> <span><strong>Refresh suggested priorities in the background</strong><small>Checks about every 90 seconds while ContextOS is running.</small></span></label>
     <label class="field">Priority provider<select name="provider">${providers.map(([value, label]) => `<option value="${value}" ${prefs.provider === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
@@ -747,58 +775,143 @@ async function showCapturePicker(item, mode) {
   const browser = mode === 'browser';
   const input = { workspace: item.id };
   const title = browser ? 'Import open browser tabs' : 'Open apps and tabs';
-  const loading = openDialog(title, '<p class="capture-loading" role="status">Checking capture sources…</p>');
-  const sources = browser ? [{ route: 'capture-tabs', label: 'Paired browsers', empty: 'Pair a browser profile, enable tab sharing, and refresh.' }]
+  const sources = browser ? [{ route: 'capture-tabs', label: 'Paired browsers', empty: 'Pair a browser profile and enable tab sharing.' }]
     : [
-      { route: 'windows', label: 'Windows apps', empty: 'Open an app on this desktop and refresh.' },
-      { route: 'capture-editor', label: 'VS Code', empty: 'Pair the ContextOS VS Code extension and open a local file.' },
-      { route: 'capture-explorer', label: 'File Explorer', empty: 'Open a local folder in File Explorer and refresh.' },
+      { route: 'windows', label: 'Windows apps', empty: 'Open an app on this desktop or browse for an app.' },
+      { route: 'capture-editor', label: 'VS Code', empty: 'Pair the VS Code extension and open a local file.' },
+      { route: 'capture-explorer', label: 'File Explorer', empty: 'Open a local folder or choose one manually.' },
     ];
-  const results = await Promise.allSettled(sources.map(source => api(source.route, input)));
-  if (!dialog.open || !loading.isConnected || state.workspaceId !== item.id) return;
-  const groups = [];
-  const reports = results.map((result, index) => {
-    const source = sources[index];
-    if (result.status === 'rejected') return { ...source, status: 'Could not scan', detail: result.reason.message, error: true };
-    let captured;
-    try {
-      captured = capturedGroups(source.route, result.value);
-    } catch {
-      return { ...source, status: 'Could not read results', detail: 'The helper returned an unexpected result. Restart ContextOS and refresh.', error: true };
-    }
-    groups.push(...captured);
-    const total = captured.reduce((sum, group) => sum + group.items.length, 0);
-    return { ...source, status: total ? count(total, 'resource') : 'Nothing found', detail: total ? '' : source.empty };
-  });
-  const payloads = [];
-  const sections = groups.filter(group => group.items.length).map(group => {
-    const nested = new Map();
-    for (const entry of group.items) {
-      if (!nested.has(entry.group)) nested.set(entry.group, []);
-      nested.get(entry.group).push(entry);
-    }
-    return `<details class="capture-group" open><summary>${escapeHtml(group.label)} <span>${count(group.items.length, 'resource')}</span></summary>${Array.from(nested, ([number, entries]) => {
-      const label = browser ? `Browser window ${number}` : entries[0].kind === 'editor-file' ? `Editor group ${number}` : entries[0].kind === 'explorer' ? `Explorer window ${number}` : 'Open apps';
-      return `<details open><summary>${label}</summary>${entries.map(entry => {
-        const index = payloads.push({ kind: entry.kind, target: entry.target, name: entry.name.slice(0, 80), priority: kinds[entry.kind].priority }) - 1;
-        const hint = entry.suggested ? `<small>Suggested from ${count(entry.count, 'window title')}. Reopens the app only.</small>` : '';
-        const location = isPackagedApp(entry) ? 'Windows Start menu' : entry.target;
-        return `<label class="capture-item"><input type="checkbox" data-capture-index="${index}"><span><strong>${escapeHtml(entry.name)}</strong>${hint}<small title="${escapeHtml(entry.target)}">${escapeHtml(location)}</small></span></label>`;
+  const note = browser ? 'Choose tabs shared by paired profiles. Private windows, queries, fragments and common sensitive routes are excluded.'
+    : 'Choose apps, individual files from paired VS Code windows, or local folders. For browser tabs, use Import tabs.';
+  const browse = browser ? action('manual-import', 'Enter URLs manually', '', 'flat')
+    : action('manual-app', 'Browse for an app', 'monitor') + action('pick-folder', 'Choose folder', 'folder');
+  const status = sources.map(source => `<li data-scan="${source.route}">
+    <div><strong>${source.label}</strong><span role="status">Scanning…</span>
+      ${iconAction('scan-source', 'Refresh ' + source.label, 'refresh', 'data-route="' + source.route + '"')}</div>
+    <p hidden></p></li>`).join('');
+  dialog.dataset.mode = 'capture';
+  const form = openDialog(title, `<p>${note}</p><div class="button-group">${browse}</div>
+    <ul class="capture-status" aria-label="Capture status">${status}</ul>
+    <div class="capture-selection"><strong role="status">0 selected</strong>
+      ${action('select-captured', 'Select all shown', '', 'flat')}${action('clear-captured', 'Clear', '', 'flat')}</div>
+    <div class="capture-results">${sources.map(s => `<div data-results="${s.route}"></div>`).join('')}<div data-results="manual"></div></div>`,
+    formButtons('Add selected resources'));
+  const active = () => dialog.open && form.isConnected && state.workspaceId === item.id;
+  const payloads = new WeakMap();
+  const boxes = () => Array.from(form.querySelectorAll('[data-capture-index]'));
+  const selected = () => boxes().filter(box => box.checked).map(box => payloads.get(box));
+  const key = entry => entry.kind + ':' + (entry.kind === 'tab' ? entry.target : entry.target.toLowerCase());
+  const updateCount = () => {
+    const total = selected().length;
+    form.querySelector('.capture-selection strong').textContent = total + ' selected';
+    form.querySelector('[type="submit"]').disabled = !total || total > 1000;
+    form.querySelector('[data-action="select-captured"]').disabled = !boxes().length;
+    form.querySelector('[data-action="clear-captured"]').disabled = !total;
+  };
+  const renderGroups = (route, groups, defaults = new Set()) => {
+    const target = form.querySelector(`[data-results="${route}"]`);
+    const entries = [];
+    const section = groups.filter(group => group.items.length).map(group => {
+      const nested = new Map();
+      for (const entry of group.items) {
+        if (!nested.has(entry.group)) nested.set(entry.group, []);
+        nested.get(entry.group).push(entry);
+      }
+      return `<details class="capture-group" open><summary>${escapeHtml(group.label)} <span>${count(group.items.length, 'resource')}</span></summary>${Array.from(nested, ([number, rows]) => {
+        const label = browser ? 'Browser window ' + number : rows[0].kind === 'editor-file' ? 'Editor group ' + number : 'Explorer window ' + number;
+        const list = rows.map(entry => {
+          const index = entries.push({ kind: entry.kind, target: entry.target, name: entry.name.slice(0, 80), priority: kinds[entry.kind].priority }) - 1;
+          const hint = entry.suggested ? `<small>Suggested from ${count(entry.count, 'window title')}. Reopens the app only.</small>` : '';
+          const location = isPackagedApp(entry) ? 'Windows Start menu' : entry.target;
+          return `<label class="capture-item"><input type="checkbox" data-capture-index="${index}" ${defaults.has(key(entry)) ? 'checked' : ''}><span><strong>${escapeHtml(entry.name)}</strong>${hint}<small title="${escapeHtml(entry.target)}">${escapeHtml(location)}</small></span></label>`;
+        }).join('');
+        return rows[0].kind === 'application' || route === 'manual' ? list : `<details open><summary>${escapeHtml(label)}</summary>${list}</details>`;
       }).join('')}</details>`;
-    }).join('')}</details>`;
-  }).join('');
-  const note = browser ? 'Choose tabs from paired browser profiles. Private windows, URL queries and fragments, and common sensitive routes are excluded.'
-    : 'Choose whole apps, specific files from paired VS Code windows, or Explorer folders exposed by Windows.';
-  const header = `<p>${note}</p><div class="button-group">${action('refresh-capture', 'Refresh', '', '', `data-mode="${mode}"`)}${payloads.length ? action('select-captured', 'Select all shown', 'check') + action('clear-captured', 'Clear selection', '', 'flat') : ''}${browser ? action('manual-import', 'Enter URLs manually', '', 'flat') : action('manual-app', 'Browse for an app', 'folder', 'flat')}</div>`;
-  const status = `<ul class="capture-status" aria-label="Capture status">${reports.map(report => `<li${report.error ? ' class="capture-error"' : report.detail ? ' class="capture-empty"' : ''}><div><strong>${escapeHtml(report.label)}</strong><span>${escapeHtml(report.status)}</span></div>${report.detail ? `<p>${escapeHtml(report.detail)}</p>` : ''}</li>`).join('')}</ul>`;
-  const form = openDialog(title, `${header}${status}<div class="capture-results"${sections ? '' : ' hidden'}>${sections}</div>`, payloads.length ? formButtons('Add selected resources') : '');
-  form.querySelector('[data-action="refresh-capture"]').focus({ preventScroll: true });
-  if (!payloads.length) return;
+    }).join('');
+    target.innerHTML = section;
+    target.querySelectorAll('[data-capture-index]').forEach(box => payloads.set(box, entries[Number(box.dataset.captureIndex)]));
+    updateCount();
+    return entries.length;
+  };
+  async function scan(source) {
+    const row = form.querySelector(`[data-scan="${source.route}"]`);
+    const refresh = row.querySelector('button');
+    const badge = row.querySelector('[role="status"]');
+    const detail = row.querySelector('p');
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    badge.textContent = 'Scanning…';
+    row.className = 'capture-empty';
+    detail.hidden = true;
+    try {
+      const result = await api(source.route, input);
+      if (!active()) return;
+      const groups = capturedGroups(source.route, result);
+      if (source.route === 'capture-explorer') {
+        for (const group of groups) group.items = group.items.filter(entry => !folders.has(key(entry)));
+      }
+      const keep = new Set(selected().map(key));
+      const total = renderGroups(source.route, groups, keep);
+      row.className = total ? '' : 'capture-empty';
+      badge.textContent = total ? count(total, 'resource') : 'Nothing found';
+      detail.textContent = total ? '' : source.empty;
+      detail.hidden = Boolean(total);
+    } catch (error) {
+      if (!active()) return;
+      const stale = form.querySelector(`[data-results="${source.route}"]`).childElementCount > 0;
+      row.className = 'capture-error';
+      badge.textContent = stale ? 'Previous results' : 'Scan failed';
+      detail.textContent = error.message;
+      detail.hidden = false;
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+  const folders = new Map();
+  form.addEventListener('change', updateCount);
+  form.addEventListener('click', async event => {
+    const button = event.target.closest('[data-action]');
+    if (!button || !active()) return;
+    const name = button.dataset.action;
+    if (name === 'scan-source') return scan(sources.find(s => s.route === button.dataset.route));
+    if (name === 'select-captured' || name === 'clear-captured') {
+      boxes().forEach((box, i) => { box.checked = name === 'select-captured' && i < 1000; });
+      updateCount();
+    }
+    if (name !== 'pick-folder') return;
+    button.disabled = true;
+    const errorBox = form.querySelector('.form-error');
+    errorBox.hidden = true;
+    try {
+      const folder = await api('pick-folder', input);
+      if (!active() || !folder.selected) return;
+      const entry = { ...folder, kind: 'explorer', group: 1 };
+      const existing = boxes().find(box => key(payloads.get(box)) === key(entry));
+      if (existing) {
+        existing.checked = true;
+        updateCount();
+      } else {
+        folders.set(key(entry), entry);
+        const keep = new Set(selected().map(key));
+        keep.add(key(entry));
+        renderGroups('manual', [{ label: 'Chosen folders', items: [...folders.values()] }], keep);
+      }
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  updateCount();
+  sources.forEach(scan);
   submitForm(form, async () => {
-    const selected = Array.from(form.querySelectorAll('[data-capture-index]:checked'), box => payloads[Number(box.dataset.captureIndex)]);
-    if (!selected.length || selected.length > 1000) throw new Error('Select between 1 and 1,000 resources.');
+    const rows = selected();
+    if (!active() || !rows.length || rows.length > 1000) throw new Error('Select between 1 and 1,000 resources.');
     const previous = resources(workspace()).length;
-    setState(await api('import-resources', { workspace: item.id, resources: selected }));
+    const response = await api('import-resources', { ...input, resources: rows });
+    if (!active()) return;
+    setState(response);
     render();
     const added = resources(workspace()).length - previous;
     toast(added ? `${count(added, 'resource')} added.` : 'The selected resources are already in the workspace.');
@@ -809,7 +922,7 @@ function capturedGroups(route, result) {
   if (route === 'capture-tabs') return result.groups;
   if (route === 'capture-editor') return result.groups.map(group => ({ ...group, label: `VS Code · ${group.label}` }));
   if (route === 'windows') return [{ label: 'Windows apps', items: result.windows.map(entry => ({
-    kind: 'application', group: 1, name: (entry.title || entry.app).slice(0, 80), target: entry.path,
+    kind: 'application', group: 1, name: entry.app.slice(0, 80), target: entry.path,
     suggested: entry.suggested, count: Number(entry.count) || 1,
   })) }];
   const windows = new Map();
@@ -909,12 +1022,34 @@ async function followRestore(item, run, preview) {
   try {
     while (run.status === 'Running') {
       await delay(200);
+      const previous = run;
       run = await api(`restores/${run.id}`);
       state.runs.set(item.id, run);
-      if (state.workspaceId === item.id) document.querySelector('#restore-body').innerHTML = restoreContent(item);
+      if (state.workspaceId === item.id && (run.steps.length !== previous.steps.length ||
+          run.status !== previous.status || run.stopping !== previous.stopping)) {
+        const body = document.querySelector('#restore-body');
+        const stop = body.querySelector('[data-action="stop-restore"]');
+        if (stop && run.status === 'Running') {
+          const next = document.createElement('div');
+          next.innerHTML = restoreContent(item);
+          for (const selector of ['.restore-status', '.progress', '.steps']) {
+            const node = next.querySelector(selector);
+            if (!node) continue;
+            const old = body.querySelector(selector);
+            if (old) old.replaceWith(node);
+            else body.querySelector('.lookup-note').before(node);
+          }
+          stop.disabled = Boolean(run.stopping);
+        } else body.innerHTML = restoreContent(item);
+      }
     }
     const failed = run.steps.filter(step => step.outcome === 'Failed').length;
-    toast(preview ? 'Restore preview complete.' : failed ? `Restore finished with ${count(failed, 'failed launch')}.` : 'Launch requests complete.', Boolean(failed));
+    if (run.status === 'Stopped') {
+      toast('Stopped pending launches. Already opened apps stay open.');
+    } else if (run.offline) {
+      const total = outcome => run.steps.filter(step => step.outcome === outcome).length;
+      toast(`${total('Recovered') + total('Saved only')} recovered · ${total('Launch requested')} launches · ${total('Skipped')} skipped · ${failed} failed`, Boolean(failed));
+    } else toast(preview ? 'Restore preview complete.' : failed ? `Restore finished with ${count(failed, 'failed launch')}.` : 'Launch requests complete.', Boolean(failed));
   } catch (error) {
     state.runs.set(item.id, { ...run, status: 'Interrupted' });
     throw error;
@@ -1032,6 +1167,14 @@ app.addEventListener('click', async event => {
       case 'structures': showStructures(); break;
       case 'restore-lab': showRestoreLab(workspace()); break;
       case 'theme': changeTheme(button); break;
+      case 'vault':
+        if (at) {
+          selection(item).selected = at;
+          render();
+        }
+        await showVault(item);
+        break;
+      case 'vault-folder': await api(name, {workspace: item.id}); break;
       case 'settings': showSettings(item); break;
       case 'capture-windows': await showCapturePicker(item, 'windows'); break;
       case 'inspect-resource': showPreview(item, resources(item), '', id); break;
@@ -1062,6 +1205,18 @@ app.addEventListener('click', async event => {
         break;
       case 'preview': await runRestore(item, true); break;
       case 'restore': await runRestore(item, false); break;
+      case 'stop-restore':
+      case 'retry-restore':
+      case 'restore-available': {
+        button.disabled = true;
+        try {
+          const result = await api(name, { workspace: item.id, run: button.dataset.run });
+          if (name !== 'stop-restore') await followRestore(item, result, false);
+        } finally {
+          button.disabled = false;
+        }
+        break;
+      }
       case 'teleport': await teleport(item, at); break;
       case 'more-snapshots': timelineState(item).limit += 30; refreshTimeline(item); break;
       case 'refresh-priorities': await refreshPriorities(item, button); break;
@@ -1172,6 +1327,7 @@ app.addEventListener('change', event => {
 dialog.addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]');
   if (button?.dataset.action === 'manual-app') {
+    delete dialog.dataset.mode;
     showResource(workspace(), null, 'application');
     dialog.querySelector('[data-action="pick-application"]').focus();
   }
@@ -1193,17 +1349,7 @@ dialog.addEventListener('click', async event => {
   }
   if (button?.dataset.action === 'restore-lab') showRestoreLab(workspace());
   if (button?.dataset.action === 'close') dialog.close();
-  if (button?.dataset.action === 'manual-import') showImport(workspace());
-  if (['select-captured', 'clear-captured'].includes(button?.dataset.action)) {
-    dialog.querySelectorAll('[data-capture-index]').forEach((box, index) => {
-      box.checked = button.dataset.action === 'select-captured' && index < 1000;
-    });
-  }
-  if (button?.dataset.action === 'refresh-capture') {
-    button.disabled = true;
-    try { await showCapturePicker(workspace(), button.dataset.mode); }
-    catch (error) { toast(error.message, true); button.disabled = false; }
-  }
+  if (button?.dataset.action === 'manual-import') { delete dialog.dataset.mode; showImport(workspace()); }
   if (['choose-document', 'check-viewer'].includes(button?.dataset.action)) {
     await chooseDocument(dialog.querySelector('form'), button.dataset.action === 'choose-document', button);
   }

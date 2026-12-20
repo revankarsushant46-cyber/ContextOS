@@ -1,36 +1,24 @@
 # ContextOS • Next release plan
 
+## Offline recovery milestone
+
+The local build can preserve selected files and a public page reader copy, verify and recover versions after a restart, and limit unpinned screenshot storage. See the [offline recovery demo](README.md#offline-recovery-demo). The milestones below track capture reliability, validation of original locations, smart saves and portability.
+
 ## Goal
 
 A student can switch from Vigilant to DSA Lab, return to an earlier version of Vigilant and recover from a moved file without relaunching everything. Keep the Python helper, browser dashboard, extension pairing and existing data structures. Each milestone ends with a test that can be shown in the college demo.
 
-## 1. Make capture trustworthy
+## 1. Independent capture scans • implemented
 
-**Why first**
-Open windows waits for every source before drawing results. File Explorer uses a single Windows Shell scan with a five-second timeout. A delay or permission problem can make a successful app scan look broken.
+Windows apps, paired editor files and Explorer folders load independently. Refresh a single source without clearing the other choices. Title-only matches are marked as suggestions. Use **Choose folder** if Explorer times out, returns a virtual folder or denies access.
 
-**Changes**
-- In `web/app.js`, display Windows apps, VS Code and File Explorer independently as each response arrives. Give each source its own Refresh action. Keep selections when another source refreshes. Ignore results from a closed dialog or a previously selected workspace.
-- In `desktop_capture.py`, distinguish a timeout, unavailable Windows Shell, empty folder list and unsupported virtual folder. Add a native folder chooser for paths that Windows cannot enumerate. Never guess a folder from its title.
-- In `activity.py`, prefer a confirmed app ID or executable. Label a title-only match as Suggested. Group identical targets, keep WhatsApp and WhatsApp Beta separate, and avoid storing chat titles. Explain that browser and editor tabs require paired extensions.
-- Run the helper from the normal Windows desktop for the live test. Use a temporary workspace for regression tests.
+The capture UI test simulates a five-second Explorer delay, checks that apps remain selectable, adds a folder with a mocked native picker and confirms duplicate imports leave a second workspace untouched.
 
-**Acceptance test**
-Simulate a five-second Explorer delay. Select ChatGPT and WhatsApp Beta while the folder scan runs. Refresh Explorer, choose a folder manually and verify the two previous selections survive. Import again and check that no duplicate keys are added. Confirm an unrelated workspace receives no new entries.
+## 2. Restore checks and retry • partially implemented
 
-## 2. Check a snapshot before opening it
+Preview uses the AVL lookup and reports Ready, Missing or Unverified in heap order. Users can skip missing items, stop pending launches and retry failures without reopening successful items. Recovery uses the original timestamp and offline mode.
 
-**Why next**
-The current worker logs Launch requested when the operating system accepts the request. A missing target is discovered during restoration. An unavailable PDF should be repairable without reopening the other resources.
-
-**Changes**
-- Add a read-only restore check in `contextos.py`. Accept a workspace ID and a saved timestamp. Resolve the version through the existing AVL index. Report each entry as Ready, Missing or Unverified, with a reason. Validate URLs locally without fetching them. A valid URL does not prove the page is reachable.
-- In the preview, offer Locate, Skip and Restore available. A replacement belongs to a working copy until explicitly saved as a new snapshot. Preserve the historical version and keep the original priority.
-- Keep max-heap ordering and saved-position tie breaking. Record launched, skipped and failed requests separately. Allow retry of failed entries alone and cancellation of pending requests. Do not close existing applications.
-- When an exact version is unavailable, offer the newest available version with its timestamp and resource count. Require a deliberate choice before switching.
-
-**Acceptance test**
-Move the demo PDF in a temporary copy. Preview must open zero apps, flag one missing resource and leave the historical version intact. Restore the four available entries, locate the PDF and retry just that one. Verify the saved paths of the original snapshot remain unchanged.
+Next, add **Locate replacement** for missing items. Keep changes in the working copy until the user saves a new snapshot. Offer a confirmed jump to the latest version when a requested timestamp is unavailable.
 
 ## 3. Explain each save and each priority
 

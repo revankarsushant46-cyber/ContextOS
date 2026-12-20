@@ -6,13 +6,40 @@ ContextOS saves a project’s folder, browser tabs, PDFs, and terminal working d
 
 ## Start on Windows
 
-1. Install Python 3.11 or newer if needed. ContextOS uses the Python standard library and requires zero package installs. When sharing the ZIP, have each person extract it first.
+1. Install Python 3.11 or newer if needed. The dashboard and local file vault use the Python standard library. Web capture has a separate one-time setup. When sharing the ZIP, have each person extract it first.
 2. Double-click `Start ContextOS.cmd` in File Explorer on the laptop whose windows you want to capture. The dashboard opens in your default browser at `http://127.0.0.1:8765/`.
 3. Keep the helper window open during the demo. To stop it, press Ctrl+C in that window. Start it again to reopen the saved timeline.
 
 If the browser address starts with `file://`, use the Windows launcher above. The dashboard needs the local helper to load its scripts and read your workspaces.
 
 VS Code must be installed to launch editor resources. PDFs use your Windows default PDF app. Terminal folders open in Windows Terminal when available, with Command Prompt as the fallback. If a launch fails, its entry shows the reason and the heap continues with the next resource.
+
+## Offline recovery demo
+
+1. While online, run **Install Web Capture.cmd** once on a PC with Chrome or Edge. This installs Playwright into the project's `.capture` folder using pip. Skip this step for file-only recovery.
+2. Start the helper and open **Vigilant**. For a real external page, add a **Browser tab** named Example with `https://example.com/`. For a local demonstration, choose the bundled Vigilant dashboard instead.
+3. Use **Save snapshot → Keep offline**. Check **Vigilant research notes**, select one public page, name the snapshot and save. Wait for **2/2 offline**. If fewer copies were saved, open **Offline recovery** to see why. Earlier versions and automatic saves contain references only.
+4. Save the same PDF again. Check **Local vault** to see bytes saved by deduplication. To test recovery after a deletion, use a disposable copy of a document, add it to the workspace and archive it before removing that copy.
+5. Stop and restart the helper with Wi-Fi off. Select the earlier snapshot, then **Offline recovery → Recover offline**. For an older version, use **Timeline → Offline**. The helper verifies each copy, writes a separate file under `local-data\Recovered` and requests a launch in priority order. The original remains untouched. It skips unarchived websites and tries other local resources at their original paths. Desktop apps can still have their own network requirements.
+6. Use **Recovered files** to open the output folder. **Save copy**, **PDF**, **Text** and **Image** export individual files without launching them. Normal **Restore**, **Inspect** and **Teleport** still use original locations and can access the internet.
+
+### What gets archived
+
+- Each manual save accepts up to 20 supported files, 64 MiB each, plus one webpage. A project folder, running program or unsaved buffer has no content backup. The queue records selected paths on submission and copies disk contents when the worker processes the request.
+- Select a PDF, Word document or individual VS Code file. Supported extensions include PDF, DOC, DOCX, TXT, MD, PY, JS, TS, HTML, CSS, JAVA, C, CPP, H, CSV, JSON, IPYNB and XLSX. When both versions contain copies, Time Machine flags changed bytes.
+- Web capture fetches one direct public HTTPS HTML response while online. It uses a fresh offline browser to print extracted text to a PDF and make a reader screenshot. The capture excludes site scripts, forms, external images and sign-in sessions. Redirects, private addresses, sensitive paths, query strings and fragments are unsupported. A JavaScript-heavy site may give little useful text. Check the saved result before relying on it.
+- Content is stored unencrypted on this PC. Only select files and public pages you intend to preserve. File contents stay out of ranking requests. Keep a separate backup for disk failure. When moving the vault, keep `local-data\workspaces.json` and `local-data\workspaces-vault` together while the helper is stopped.
+- The vault defaults to 1 GiB across all workspaces. **Manage storage** changes that limit. The least recently accessed unpinned screenshot is removed first when space runs low. **Pin previews** protects a snapshot's remaining screenshots. Other copies remain protected. If the vault fills up, the snapshot can still save its references with a warning. Temporary staging files, exported copies, metadata and the Playwright installation are outside the quota.
+
+## Check and control a restore
+
+**Preview** checks local files, folders and selected document viewers without launching anything. **Ready** means the local path exists. **Missing** marks unavailable targets. **Unverified** includes websites and registered apps. Preview does not contact websites or verify that an app will launch.
+
+When something is missing, **Restore except missing** runs the other items from that preview, including unverified links. Use **Offline recovery** for saved copies and to skip live web pages. A successful launch request means Windows accepted the request.
+
+- **Stop pending** leaves open applications alone. An in-progress launch can finish.
+- **Retry failed only** retries failed requests from that run. After stopping, **Retry failed and pending** includes items the heap has yet to pop.
+- Retries use the same snapshot and offline mode, preserve priority order and skip successful launches. These controls apply to the current helper session.
 
 ## College demo
 
@@ -36,7 +63,7 @@ Use **Find a resource** to filter the working copy by name, location, or type. I
 3. In VS Code, run **Extensions: Install from VSIX** and select `ContextOS Capture.vsix`. Run **ContextOS: Pair VS Code** and paste the local capture pairing key. In ContextOS, **Open windows** groups tabs by paired VS Code window and editor group. Choose only the file tabs you want to save and track. The extension shares local file paths, with no file contents. [VS Code installation from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 4. **Open windows** also lists Windows apps and File Explorer folders exposed by Windows Shell. Pick the specific folders to save. Explorer tracking uses the active window title and can only distinguish unambiguous folder matches. Some native apps and Explorer versions expose only the active tab. [Windows ShellWindows](https://learn.microsoft.com/en-us/windows/win32/shell/shellwindows)
 
-**Open windows** reports each capture source separately. Open an app on the same Windows desktop where you started the helper and click **Refresh**. If you started the helper from a background task or remote development environment, stop it and start the launcher on your desktop. For File Explorer, open a regular local folder. For VS Code file tabs, pair the extension and open a local file. Available sources can still be used when another scan reports an error.
+**Open windows** shows apps, paired VS Code tabs and Explorer folders as each scan finishes. Select items right away. Each source has its own refresh button. Other sources keep their selections. **Choose folder** opens a native folder picker when Windows cannot list tabs. App imports use one entry per launch target and keep window captions out of the saved name. Open an app on the same Windows desktop where you started the helper and click **Refresh**. If you started the helper from a background task or remote development environment, stop it and start the launcher on your desktop. For File Explorer, open a regular local folder. For VS Code file tabs, pair the extension and open a local file. Available sources can still be used when another scan reports an error.
 
 **Windows Start menu** entries use the installed app's registered ID, so WhatsApp and WhatsApp Beta can be saved separately. A ChatGPT entry registered under the Codex package appears as **ChatGPT (Codex)**. ContextOS stores the app name and ID for these entries and reopens the app without selecting a conversation.
 
@@ -73,7 +100,8 @@ Open **Restore lab** from **Restore order** or **Data structures**. Pick a snaps
 | General tree | The workspace root branches into Code, Browser, Documents, and Apps. |
 | AVL tree | Snapshot timestamps are indexed for logarithmic lookup. Time Machine displays nodes visited for both selections. |
 | Max heap | Restore pops each resource in priority order and logs the remaining heap size. Equal priorities use their saved order. Smart scoring assigns inputs to the heap. |
-| Hash table | Duplicate checks and snapshot comparisons use resource keys. |
+| Hash table | Resource keys detect duplicates. SHA-256 keys track references to identical vault objects. |
+| LRU cache | An ordered dictionary tracks unpinned screenshots by access time for storage cleanup. |
 | Two stacks | Undo and Redo traverse working-copy edits. |
 | FIFO queue | The Python helper captures the working copy at request time and processes manual and automatic snapshot requests in arrival order. |
 
@@ -88,4 +116,13 @@ python -B tests/verify_contextos.py
 python -B tests/verify_contextos_upgrade.py
 python -B tests/verify_contextos_navigation.py
 python -B tests/verify_contextos_nvidia.py
+python -B tests/verify_vault.py
+```
+
+After installing web capture, run the optional checks. The UI test uses Chrome and a temporary local server.
+
+```powershell
+python -B tests/verify_vault.py --web
+python -B tests/verify_recovery_ui.py
+python -B tests/verify_capture_ui.py
 ```

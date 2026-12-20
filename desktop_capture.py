@@ -133,6 +133,8 @@ def run_file_picker(mode):
     root.withdraw()
     root.attributes("-topmost", True)
     try:
+        if mode == "pick-folder":
+            return filedialog.askdirectory(parent=root, title="Choose a folder for ContextOS", mustexist=True)
         app = mode == "pick-application"
         filetypes = [("Windows applications", "*.exe")] if app else [
             ("PDF and Word documents", "*.pdf *.docx *.doc"), ("PDF", "*.pdf"), ("Word", "*.docx *.doc"),
@@ -149,33 +151,44 @@ def explorer_locations():
     command = """$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $shell = New-Object -ComObject Shell.Application
+$unsupported = 0
+$unavailable = 0
 $entries = @(foreach ($item in $shell.Windows()) {
     try {
         if ($null -ne $item) {
             $folder = $item.Document.Folder.Self.Path
             if ($folder -match '^[A-Za-z]:\\\\' -and (Test-Path -LiteralPath $folder -PathType Container)) {
                 [pscustomobject]@{ name = $item.LocationName; path = $folder; window = [string]$item.HWND }
+            } else {
+                $unsupported++
             }
         }
     } catch {
-        continue
+        $unavailable++
     }
 })
-ConvertTo-Json -InputObject $entries -Compress
+ConvertTo-Json -InputObject @{ folders = $entries; unsupported = $unsupported; unavailable = $unavailable } -Depth 4 -Compress
 """
     ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     flags = subprocess.CREATE_NO_WINDOW
     try:
         output = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True,
                                 timeout=5, check=True, creationflags=flags)
-        locations = json.loads(output.stdout.decode("utf-8-sig"))
-        if not isinstance(locations, list):
+        response = json.loads(output.stdout.decode("utf-8-sig"))
+        if not isinstance(response, dict) or not isinstance(response.get("folders"), list):
             raise ValueError("Unexpected Explorer response")
-        return locations[:80]
     except subprocess.TimeoutExpired as error:
         raise OSError("File Explorer did not respond in time. Open a local folder and refresh.") from error
     except (OSError, subprocess.SubprocessError, ValueError) as error:
-        raise OSError("Windows could not list File Explorer folders. Open a local folder on this desktop and refresh.") from error
+        if isinstance(error, PermissionError) or b"UnauthorizedAccessException" in (getattr(error, "stderr", None) or b""):
+            raise OSError("Windows denied access to Explorer. Use Choose folder to add a local folder.") from error
+        raise OSError("Windows Shell is unavailable. Choose a local folder manually.") from error
+    if not response["folders"]:
+        if response.get("unavailable"):
+            raise OSError("Explorer could not read the open windows. Choose a local folder manually.")
+        if response.get("unsupported"):
+            raise OSError("Only virtual or non-local folders were found. Choose a local folder manually.")
+    return response["folders"][:80]
 
 
 def word_text(path):
@@ -214,5 +227,5 @@ def document_viewers(path, windows):
     return sorted(candidates.values(), key=lambda item: (not item["open"], item["name"].casefold()))
 
 
-if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in {"pick-document", "pick-application"}:
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in {"pick-document", "pick-application", "pick-folder"}:
     print(json.dumps(run_file_picker(sys.argv[1])))

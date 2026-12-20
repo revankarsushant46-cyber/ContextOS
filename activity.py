@@ -78,6 +78,20 @@ def suggested_application(caption, apps=None):
     return None
 
 
+def launchable_apps(windows):
+    """Return one launch target per app, without exposing active chats or document titles."""
+    choices = {}
+    for row in windows:
+        key = os.path.normcase(row["path"])
+        current = choices.get(key)
+        if current is None or (current["suggested"] and not row.get("suggested")):
+            choices[key] = {"app": row["app"], "path": row["path"],
+                            "suggested": bool(row.get("suggested")), "count": row.get("count", 1)}
+        elif current["suggested"] == bool(row.get("suggested")):
+            current["count"] += row.get("count", 1)
+    return sorted(choices.values(), key=lambda row: (row["suggested"], row["app"].casefold()))
+
+
 class WindowsDesktop:
     def __init__(self):
         self.user = ctypes.WinDLL("user32", use_last_error=True)

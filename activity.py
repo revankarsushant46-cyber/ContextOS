@@ -6,8 +6,11 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from desktop_capture import APP_PREFIX, installed_apps
 
 
 DEFAULTS = {"track": False, "auto": False, "live": False, "minutes": 5, "model": ""}
@@ -35,6 +38,46 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# Only offer known, installed executables. A window caption is untrusted text.
+APP_LOCATIONS = {
+    "Google Chrome": ("Google/Chrome/Application/chrome.exe",),
+    "Microsoft Edge": ("Microsoft/Edge/Application/msedge.exe",),
+    "Mozilla Firefox": ("Mozilla Firefox/firefox.exe",),
+    "Brave": ("BraveSoftware/Brave-Browser/Application/brave.exe",),
+    "Visual Studio Code": ("Programs/Microsoft VS Code/Code.exe", "Microsoft VS Code/Code.exe"),
+    "Cursor": ("Programs/cursor/Cursor.exe",),
+    "Notepad++": ("Notepad++/notepad++.exe",),
+    "Notepad": ("System32/notepad.exe",),
+    "Word": ("Microsoft Office/root/Office16/WINWORD.EXE",),
+    "Excel": ("Microsoft Office/root/Office16/EXCEL.EXE",),
+    "PowerPoint": ("Microsoft Office/root/Office16/POWERPNT.EXE",),
+}
+
+
+def packaged_entry(app_id, name):
+    if app_id.startswith("OpenAI.Codex_") and name == "ChatGPT":
+        name = "ChatGPT (Codex)"
+    return {"app": name, "path": APP_PREFIX + app_id, "title": name}
+
+
+def suggested_application(caption, apps=None):
+    # Edge inserts a zero-width space in its product name on some systems.
+    label = caption.replace("\u200b", "").strip().replace(" — ", " - ").rsplit(" - ", 1)[-1]
+    if apps:
+        # Only an unambiguous registered name can be suggested. Never save chat titles.
+        normalized = re.sub(r"^\(\d+\)\s*|\s*\(\d+\)$", "", label).strip().casefold()
+        matches = [(key, name) for key, name in apps.items() if name.casefold() == normalized]
+        if len(matches) == 1:
+            return {**packaged_entry(*matches[0]), "suggested": True, "count": 1}
+    for relative in APP_LOCATIONS.get(label, ()):
+        roots = ("SystemRoot",) if label == "Notepad" else ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+        for root in roots:
+            path = Path(os.environ.get(root, "")) / relative
+            if path.is_absolute() and not str(path).startswith("\\\\") and path.is_file():
+                return {"app": label, "path": str(path), "suggested": True, "count": 1}
+    return None
+
+
 class WindowsDesktop:
     def __init__(self):
         self.user = ctypes.WinDLL("user32", use_last_error=True)
@@ -46,9 +89,13 @@ class WindowsDesktop:
             (self.user, "GetWindowThreadProcessId", [w.HWND, ctypes.POINTER(w.DWORD)], w.DWORD),
             (self.user, "IsWindowVisible", [w.HWND], w.BOOL),
             (self.user, "EnumWindows", [self.callback_type, w.LPARAM], w.BOOL),
+            (self.user, "OpenInputDesktop", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+            (self.user, "EnumDesktopWindows", [w.HANDLE, self.callback_type, w.LPARAM], w.BOOL),
+            (self.user, "CloseDesktop", [w.HANDLE], w.BOOL),
             (self.user, "ShowWindowAsync", [w.HWND, ctypes.c_int], w.BOOL),
             (self.user, "SetForegroundWindow", [w.HWND], w.BOOL),
             (self.kernel, "OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE),
+            (self.kernel, "GetApplicationUserModelId", [w.HANDLE, ctypes.POINTER(w.DWORD), w.LPWSTR], w.LONG),
             (self.kernel, "QueryFullProcessImageNameW", [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)], w.BOOL),
             (self.kernel, "CloseHandle", [w.HANDLE], w.BOOL),
         )
@@ -56,51 +103,95 @@ class WindowsDesktop:
             function = getattr(library, name)
             function.argtypes, function.restype = arguments, result
 
-    def describe(self, window):
+    def describe(self, window, apps=None, caption=None):
         if not window:
             return None
-        title = ctypes.create_unicode_buffer(261)
-        if not self.user.GetWindowTextW(window, title, len(title)):
-            return None
+        if caption is None:
+            title = ctypes.create_unicode_buffer(4096)
+            if not self.user.GetWindowTextW(window, title, len(title)):
+                return None
+            caption = title.value
         pid = w.DWORD()
         self.user.GetWindowThreadProcessId(window, ctypes.byref(pid))
-        process = self.kernel.OpenProcess(0x1000, False, pid.value)
+        path, app_id = self.process_info(pid.value, bool(apps))
+        if apps and app_id in apps:
+            return {**packaged_entry(app_id, apps[app_id]), "window": window}
+        if apps is not None and (not path or Path(path).name.casefold() == "applicationframehost.exe"):
+            return suggested_application(caption, apps)
+        if path:
+            return {"path": path, "title": " ".join(caption.split())[:260], "app": Path(path).stem, "window": window}
+        return None
+
+    def process_info(self, pid, check_package):
+        process = self.kernel.OpenProcess(0x1000, False, pid)
         if not process:
-            return None
+            return None, None
         try:
+            package = None
+            if check_package:
+                app_id = ctypes.create_unicode_buffer(256)
+                size = w.DWORD(len(app_id))
+                if self.kernel.GetApplicationUserModelId(process, ctypes.byref(size), app_id) == 0:
+                    package = app_id.value
             path = ctypes.create_unicode_buffer(4097)
             length = w.DWORD(len(path))
             if not self.kernel.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(length)):
-                return None
-            return {"path": path.value, "title": " ".join(title.value.split()), "app": Path(path.value).stem, "window": window}
+                return None, package
+            return path.value, package
         finally:
             self.kernel.CloseHandle(process)
 
-    def open_windows(self):
+    def open_windows(self, *, suggest_apps=False):
+        apps = installed_apps() if suggest_apps else None
         windows = []
-        inaccessible = 0
+        suggestions = {}
+        visible_titles = 0
+        title = ctypes.create_unicode_buffer(4096)
 
         @self.callback_type
         def visit(window, _):
-            nonlocal inaccessible
-            if self.user.IsWindowVisible(window):
+            nonlocal visible_titles
+            if self.user.IsWindowVisible(window) and self.user.GetWindowTextW(window, title, len(title)):
+                visible_titles += 1
+                caption = title.value
                 try:
-                    item = self.describe(window)
-                    if item:
+                    item = self.describe(window, apps, caption)
+                    if item and item.get("suggested"):
+                        key = os.path.normcase(item["path"])
+                        if key in suggestions:
+                            suggestions[key]["count"] += 1
+                        else:
+                            suggestions[key] = item
+                    elif item:
                         path = Path(item["path"])
-                        if path.suffix.lower() == ".exe" and not item["path"].startswith("\\\\"):
+                        if item["path"].startswith(APP_PREFIX) or (path.suffix.lower() == ".exe" and path.is_absolute()
+                                and not item["path"].startswith("\\\\")
+                                and path.name.casefold() != "applicationframehost.exe"):
                             windows.append(item)
                 except (OSError, ValueError):
-                    inaccessible += 1
+                    pass
             return len(windows) < 50
 
         if not self.user.EnumWindows(visit, 0) and len(windows) < 50:
             raise OSError("Windows could not enumerate the desktop")
-        if inaccessible and not windows:
-            raise OSError("Windows could not read the available applications")
-        return windows
+        if not windows and not suggestions:
+            # A background helper thread can be on a desktop other than the one receiving input.
+            desktop = self.user.OpenInputDesktop(0, False, 0x0001)
+            if desktop:
+                try:
+                    self.user.EnumDesktopWindows(desktop, visit, 0)
+                finally:
+                    self.user.CloseDesktop(desktop)
+            elif not visible_titles:
+                raise OSError("The helper cannot see your Windows desktop. Stop it and run Start ContextOS.cmd from File Explorer on the laptop with the open apps.")
+        if suggestions:
+            confirmed = {os.path.normcase(item["path"]) for item in windows}
+            windows.extend(item for key, item in suggestions.items() if key not in confirmed)
+        if visible_titles and not windows:
+            raise OSError("Windows found open windows but did not provide a launchable app path. Use Browse for an app to select its executable.")
+        return windows[:50]
 
-    def foreground(self):
+    def foreground(self, *, include_packages=False):
         class LastInput(ctypes.Structure):
             _fields_ = [("size", w.UINT), ("tick", w.DWORD)]
 
@@ -110,7 +201,7 @@ class WindowsDesktop:
         now = self.kernel.GetTickCount() & 0xffffffff
         if (now - last.tick) & 0xffffffff > 60000:
             return None
-        return self.describe(self.user.GetForegroundWindow())
+        return self.describe(self.user.GetForegroundWindow(), installed_apps() if include_packages else None)
 
     def focus_document(self, document, viewer):
         stem = document.stem.casefold()
@@ -132,6 +223,10 @@ def native_match(resources, window):
     if not window:
         return None
     path = os.path.normcase(window["path"])
+    if window.get("suggested") or window["path"].startswith(APP_PREFIX):
+        # An inferred app identity is never evidence for a document or browser tab.
+        return next((item for item in resources if item["kind"] == "application"
+                     and item["target"].startswith(APP_PREFIX) and os.path.normcase(item["target"]) == path), None)
     executable = Path(path).name.casefold()
     matches = [item for item in resources if executable not in BROWSERS and item["kind"] == "application" and os.path.normcase(item["target"]) == path]
     if executable == "code.exe":

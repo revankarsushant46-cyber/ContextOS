@@ -23,7 +23,8 @@ from zipfile import BadZipFile
 
 from activity import (DEFAULTS, NVIDIA_DEFAULT_MODEL, NvidiaError, WindowsDesktop, focused_since, model_provider,
                       native_match, nvidia_key, nvidia_scores, rank_resources, recent_times)
-from desktop_capture import CredentialStore, document_viewers, explorer_locations, pick_document, word_text
+from desktop_capture import (APP_PREFIX, CredentialStore, document_viewers, explorer_locations, pick_document,
+                             pick_local_file, registered_app, word_text)
 from structures import MaxHeap, SnapshotIndex, workspace_tree
 
 
@@ -98,6 +99,9 @@ def clean_resource(body):
         if any(char.isspace() for char in target):
             raise UserError("A browser URL cannot contain spaces.")
         target = browser_url(target)
+    elif kind == "application" and target.startswith(APP_PREFIX):
+        if not registered_app(target):
+            raise UserError("Windows could not find this app. Refresh Open windows and choose an installed app.")
     else:
         target = str(local_path(target))
         if kind in {"pdf", "document"}:
@@ -178,6 +182,11 @@ def launch(item):
             raise UserError("Could not open your default browser.")
         return
 
+    if kind == "application" and target.startswith(APP_PREFIX):
+        if not registered_app(target):
+            raise UserError("This app is no longer registered with Windows. Reinstall it or choose another app.")
+        os.startfile(target)
+        return
     path = local_path(target).resolve()
     local_path(str(path))
     if kind in {"pdf", "document"}:
@@ -305,10 +314,10 @@ class ContextOS:
                 "priorities": self.priority_cache.get(item["id"]),
             } for item in self.projects]}
 
-    def find_snapshot(self, workspace, at):
+    def find_snapshot(self, workspace, at, path=None):
         if not isinstance(at, str):
             raise UserError("Choose a snapshot.")
-        item, visited = self.indices[workspace["id"]].find(at)
+        item, visited = self.indices[workspace["id"]].find(at, path)
         if item is None:
             raise UserError("This snapshot could not be found.")
         return item, visited
@@ -549,8 +558,10 @@ class ContextOS:
 
     def background_tick(self):
         with self.lock:
-            tracking = any(item.get("settings", {}).get("track") for item in self.projects)
-        window = self.desktop.foreground() if tracking and self.desktop else None
+            tracking = [item for item in self.projects if item.get("settings", {}).get("track")]
+            packages = any(row["kind"] == "application" and row["target"].startswith(APP_PREFIX)
+                           for item in tracking for row in item["resources"])
+        window = self.desktop.foreground(include_packages=packages) if tracking and self.desktop else None
         with self.lock:
             now, tick = datetime.now(timezone.utc), int(time.monotonic())
             for workspace in self.projects:
@@ -707,6 +718,20 @@ class ContextOS:
         return {"before": before, "after": after, "added": added, "removed": removed, "changed": changed,
                 "unchanged": len(right) - len(added) - len(changed), "visits": [left_visits, right_visits]}
 
+    def restore_trace(self, workspace, at):
+        path = []
+        saved, _ = self.find_snapshot(workspace, at, path)
+        resources = saved["resources"]
+        heap = MaxHeap(resources)
+        frames = []
+        # Limit each frame to the visible levels so the replay uses linear space.
+        while heap:
+            frames.append(heap.visible_positions())
+            heap.pop()
+        return {"path": path, "frames": frames,
+                "resources": [{key: item[key] for key in ("name", "kind", "priority")}
+                              for item in resources]}
+
     def start_restore(self, workspace, body):
         if any(run["status"] == "Running" for run in self.restores.values()):
             raise UserError("A restore is already in progress.")
@@ -744,9 +769,9 @@ class ContextOS:
             if not self.desktop:
                 raise UserError("Open windows is available when the helper is running on Windows.")
             try:
-                return {"windows": self.desktop.open_windows()}
-            except OSError:
-                raise UserError("Windows could not scan this desktop. Start ContextOS from your desktop session and refresh.") from None
+                return {"windows": self.desktop.open_windows(suggest_apps=True)}
+            except OSError as error:
+                raise UserError(str(error)) from None
         if route in {"test-nvidia", "replace-nvidia"}:
             with self.lock:
                 workspace = self.find_project(body.get("workspace"))
@@ -780,7 +805,7 @@ class ContextOS:
                     raise UserError("The key changed while the test was running. Test the new key again.")
                 self.set_provider_check(model, "connected")
                 return {"model": model, "status": self.provider_status(workspace, model)}
-        if route in {"pick-document", "document-viewers", "capture-explorer"}:
+        if route in {"pick-document", "pick-application", "document-viewers", "capture-explorer"}:
             with self.lock:
                 self.find_project(body.get("workspace"))
             if route == "capture-explorer":
@@ -789,12 +814,21 @@ class ContextOS:
                 except OSError as error:
                     raise UserError(str(error)) from None
             try:
-                selected = pick_document() if route == "pick-document" else string_field(body, "target", 4096)
+                if route == "pick-application":
+                    if not self.desktop:
+                        raise UserError("The app chooser requires a Windows desktop.")
+                    selected = pick_local_file(route)
+                else:
+                    selected = pick_document() if route == "pick-document" else string_field(body, "target", 4096)
             except (subprocess.SubprocessError, OSError, ValueError):
                 raise UserError("Windows could not open the file chooser. Enter the local file path instead.") from None
             if not selected:
                 return {"selected": False}
             path = local_path(selected)
+            if route == "pick-application":
+                if path.suffix.lower() != ".exe" or not path.is_file():
+                    raise UserError("Choose an existing Windows application ending in .exe.")
+                return {"selected": True, "target": str(path), "name": path.stem}
             if path.suffix.lower() not in DOCUMENT_SUFFIXES or not path.is_file():
                 raise UserError("Choose an existing PDF, DOCX, or DOC file.")
             warning = ""
@@ -843,6 +877,8 @@ class ContextOS:
             if route == "snapshot":
                 saved, visited = self.find_snapshot(workspace, body.get("at"))
                 return {"snapshot": saved, "visits": visited}
+            if route == "restore-trace":
+                return self.restore_trace(workspace, body.get("at"))
             if route == "open-resource":
                 at = body.get("at")
                 resources = self.find_snapshot(workspace, at)[0]["resources"] if at else workspace["resources"]
@@ -954,6 +990,7 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.app
         static = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                   "/select-menu.js": ("select-menu.js", "text/javascript"),
+                  "/restore-lab.js": ("restore-lab.js", "text/javascript"),
                   "/theme.js": ("theme.js", "text/javascript"),
                   "/styles.css": ("styles.css", "text/css"), "/favicon.svg": ("favicon.svg", "image/svg+xml")}
         if path in static:

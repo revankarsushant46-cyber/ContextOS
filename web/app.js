@@ -2,6 +2,9 @@
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
+const demoMode = typeof window.contextOSDemo === 'function';
+const desktopOnly = new Set(['add', 'edit', 'new-project', 'undo', 'redo', 'settings', 'save',
+  'restore', 'teleport', 'open-resource', 'refresh-priorities']);
 const notifications = document.querySelector('#notifications');
 const state = { projects: [], workspaceId: '', tab: 'workspace', picks: new Map(),
   runs: new Map(), jobs: new Map(), collapsed: new Set(), queries: new Map(), connected: true,
@@ -28,6 +31,10 @@ const icons = {
   folder: '<path d="M3 6h7l2 2h9v12H3z"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
   play: '<path d="M8 5v14l11-7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  back: '<path d="M5 5v14M19 5 9 12l10 7z"/>',
+  next: '<path d="M19 5v14M5 5l10 7-10 7z"/>',
+  heap: '<circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M12 8v3H5v4m7-4h7v4"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
@@ -72,6 +79,7 @@ function icon(name, extra = '') {
 }
 
 function action(name, label, iconName, classes = '', attributes = '') {
+  if (demoMode && desktopOnly.has(name)) return '';
   return `<button type="button" class="button ${classes}" data-action="${name}" ${attributes}>${iconName ? icon(iconName, 'small') : ''}${escapeHtml(label)}</button>`;
 }
 
@@ -107,10 +115,12 @@ function markConnection(connected) {
 }
 
 function helperStatus() {
+  if (demoMode) return `${icon('eye', 'small')}<span>Public demo</span>`;
   return `${icon(state.connected ? 'status' : 'info', 'small')}<span>Helper ${state.connected ? 'connected' : 'disconnected'}</span>`;
 }
 
 async function api(path, data) {
+  if (demoMode) return window.contextOSDemo(path, data);
   let response;
   try {
     response = await fetch(`/api/${path}`, data === undefined ? {} : {
@@ -194,10 +204,15 @@ function sidebar() {
   </aside>`;
 }
 
+function isPackagedApp(item) {
+  return item.kind === 'application' && item.target.startsWith('shell:AppsFolder\\');
+}
+
 function resourceRow(item, project) {
   const target = escapeHtml(item.target);
   const parts = item.target.split(/[\\/]/);
-  const displayTarget = item.kind === 'tab' ? item.target.replace(/^https?:\/\//i, '').replace(/\/$/, '')
+  const displayTarget = isPackagedApp(item) ? 'Windows Start menu'
+    : item.kind === 'tab' ? item.target.replace(/^https?:\/\//i, '').replace(/\/$/, '')
     : item.target.length > 60 ? `…\\${parts.slice(-2).join('\\')}` : item.target;
   return `<div class="resource-row" data-resource-id="${item.id}">
     <div class="resource-name">${typeIcon(item.kind)}<div><strong title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
@@ -304,6 +319,7 @@ function restoreContent(item) {
 function restorePanel(item) {
   return `<section class="panel restore-panel" aria-labelledby="restore-title"><div class="panel-heading">
     ${icon('list', 'small')}<h2 id="restore-title">Restore order</h2>
+    ${item.snapshots.length ? action('restore-lab', 'Restore lab', 'heap', 'flat') : ''}
   </div><div class="restore-body" id="restore-body">${restoreContent(item)}</div></section>`;
 }
 
@@ -418,7 +434,7 @@ function render() {
       </header>
       <section class="hero"><div class="hero-top"><div class="hero-title"><h1>${escapeHtml(item.name)}</h1>
         ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}</div>
-        <div class="hero-actions">${pending ? `<span class="connection">${count(pending, 'save')} in queue</span>` : ''}${action('settings', 'Smart saves', 'zap', 'large')}${action('save', 'Save snapshot', 'save', 'large primary')}</div></div>
+        <div class="hero-actions">${demoMode ? '<a class="button large primary" href="setup.html">Set up on Windows</a>' : `${pending ? `<span class="connection">${count(pending, 'save')} in queue</span>` : ''}${action('settings', 'Smart saves', 'zap', 'large')}${action('save', 'Save snapshot', 'save', 'large primary')}`}</div></div>
         <div class="hero-summary">
           <div class="overview" aria-label="Workspace summary"><span>${icon('layers', 'small')}${count(resources(item).length, 'resource')}</span><span>${icon('clock', 'small')}${count(item.snapshots.length, 'snapshot')}</span><span class="auto-status${item.settings.auto ? ' enabled' : ''}">${icon(item.settings.auto ? 'status' : 'clock', 'small')}Auto-save ${item.settings.auto ? 'on' : 'off'}</span><span id="provider-badge"${item.settings.provider === 'rules' ? ' hidden' : ''}>${providerBadge(item)}</span></div>
           ${latest ? `<span class="last-saved">Last saved <time datetime="${latest.at}">${localDate(latest.at)}</time></span>` : ''}
@@ -428,7 +444,7 @@ function render() {
       <div class="columns" data-view="${activeTab}">${activeTab === 'workspace' ? resourcePanel(item) : activeTab === 'compare' ? comparePanel(item) : activeTab === 'timeline' ? timelinePanel(item) : activityPanel(item)}
         <aside class="rail" aria-label="Snapshot controls">${snapshotsPanel(item)}${restorePanel(item)}</aside>
       </div>
-      <footer class="local-note">${icon('lock', 'small')} <span>Workspace data is stored on this device.</span></footer>
+      <footer class="local-note">${icon('lock', 'small')} <span>${demoMode ? 'Sample workspaces for the public demo.' : 'Workspace data is stored on this device.'}</span></footer>
     </main></div>`;
   refreshResourceFilter(item);
   refreshTimeline(item);
@@ -484,13 +500,14 @@ function showNewProject() {
   });
 }
 
-function showResource(item, current) {
-  const kind = current?.kind || 'tab';
+function showResource(item, current, initialKind = 'tab') {
+  const kind = current?.kind || initialKind;
   const form = openDialog(current ? 'Edit resource' : 'Add resource', `
     <label class="field">Type<select name="kind">${Object.entries(kinds).map(([key, value]) =>
       `<option value="${key}" ${key === kind ? 'selected' : ''}>${value.label}</option>`).join('')}</select></label>
     <label class="field">Name<input name="name" value="${escapeHtml(current?.name)}" maxlength="80" required autofocus></label>
-    <label class="field"><span id="location-label">${kind === 'tab' ? 'URL' : 'Local path'}</span><input name="target" value="${escapeHtml(current?.target)}" placeholder="${escapeHtml(kinds[kind].placeholder)}" maxlength="4096" required></label>
+    <label class="field"><span id="location-label">${kind === 'tab' ? 'URL' : kind === 'application' ? 'App path or Windows app ID' : 'Local path'}</span><input name="target" value="${escapeHtml(current?.target)}" placeholder="${escapeHtml(kinds[kind].placeholder)}" maxlength="4096" required></label>
+    <div id="application-controls" ${kind === 'application' ? '' : 'hidden'}>${action('pick-application', 'Browse for an app', 'folder')}</div>
     <div class="document-controls" id="document-controls" hidden><div class="button-group">${action('choose-document', 'Browse files', 'folder')}${action('check-viewer', 'Find open viewer', 'monitor')}</div>
       <label class="field">Open with<select name="viewer"><option value="">Windows default app</option>${current?.viewer ? `<option value="${escapeHtml(current.viewer)}" selected>${escapeHtml(current.viewer.split(/[\\/]/).pop())}</option>` : ''}</select></label>
       <label class="check-field"><input type="checkbox" name="prefer_existing" ${current?.prefer_existing ? 'checked' : ''}> Use matching open window when available</label><div id="viewer-match" role="status"></div></div>
@@ -498,9 +515,10 @@ function showResource(item, current) {
   `${current ? action('remove', 'Remove', '', 'danger', `data-id="${current.id}"`) : ''}${formButtons(current ? 'Save changes' : 'Add resource')}`);
   form.elements.kind.addEventListener('change', () => {
     const type = form.elements.kind.value;
-    form.querySelector('#location-label').textContent = type === 'tab' ? 'URL' : 'Local path';
+    form.querySelector('#location-label').textContent = type === 'tab' ? 'URL' : type === 'application' ? 'App path or Windows app ID' : 'Local path';
     form.elements.target.placeholder = kinds[type].placeholder;
     if (!current) form.elements.priority.value = kinds[type].priority;
+    form.querySelector('#application-controls').hidden = type !== 'application';
     form.querySelector('#document-controls').hidden = !['pdf', 'document'].includes(type);
   });
   form.querySelector('#document-controls').hidden = !['pdf', 'document'].includes(kind);
@@ -587,7 +605,8 @@ async function watchSave(item, id) {
 }
 
 function showStructures() {
-  openDialog('Data structures in ContextOS', `<dl class="structure-details">
+  openDialog('Data structures in ContextOS', `${workspace().snapshots.length ? `<div class="lab-entry">${action('restore-lab', 'Restore lab', 'heap')}<span>Trace a snapshot lookup and step through the max heap.</span></div>` : ''}
+    <dl class="structure-details">
     <dt>General tree</dt><dd>Groups each workspace into Code, Browser, Documents, and Apps.</dd>
     <dt>AVL tree</dt><dd>Indexes snapshots by timestamp. Time Machine reports how many nodes each lookup visited.</dd>
     <dt>Max heap</dt><dd>Pops the highest-priority resource first during a restore. Equal priorities follow their saved order.</dd>
@@ -720,6 +739,11 @@ async function refreshActivity() {
 }
 
 async function showCapturePicker(item, mode) {
+  if (demoMode) {
+    openDialog(mode === 'browser' ? 'Import tabs on your laptop' : 'Open windows on your laptop',
+      '<p>Install and start the ContextOS helper on your Windows laptop. Then use the same button in the local dashboard to scan your apps or paired tabs.</p><a class="button primary" href="setup.html">Windows setup</a>');
+    return;
+  }
   const browser = mode === 'browser';
   const input = { workspace: item.id };
   const title = browser ? 'Import open browser tabs' : 'Open apps and tabs';
@@ -757,13 +781,15 @@ async function showCapturePicker(item, mode) {
       const label = browser ? `Browser window ${number}` : entries[0].kind === 'editor-file' ? `Editor group ${number}` : entries[0].kind === 'explorer' ? `Explorer window ${number}` : 'Open apps';
       return `<details open><summary>${label}</summary>${entries.map(entry => {
         const index = payloads.push({ kind: entry.kind, target: entry.target, name: entry.name.slice(0, 80), priority: kinds[entry.kind].priority }) - 1;
-        return `<label class="capture-item"><input type="checkbox" data-capture-index="${index}"><span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(entry.target)}</small></span></label>`;
+        const hint = entry.suggested ? `<small>Suggested from ${count(entry.count, 'window title')}. Reopens the app only.</small>` : '';
+        const location = isPackagedApp(entry) ? 'Windows Start menu' : entry.target;
+        return `<label class="capture-item"><input type="checkbox" data-capture-index="${index}"><span><strong>${escapeHtml(entry.name)}</strong>${hint}<small title="${escapeHtml(entry.target)}">${escapeHtml(location)}</small></span></label>`;
       }).join('')}</details>`;
     }).join('')}</details>`;
   }).join('');
   const note = browser ? 'Choose tabs from paired browser profiles. Private windows, URL queries and fragments, and common sensitive routes are excluded.'
     : 'Choose whole apps, specific files from paired VS Code windows, or Explorer folders exposed by Windows.';
-  const header = `<p>${note}</p><div class="button-group">${action('refresh-capture', 'Refresh', '', '', `data-mode="${mode}"`)}${payloads.length ? action('select-captured', 'Select all shown', 'check') + action('clear-captured', 'Clear selection', '', 'flat') : ''}${browser ? action('manual-import', 'Enter URLs manually', '', 'flat') : ''}</div>`;
+  const header = `<p>${note}</p><div class="button-group">${action('refresh-capture', 'Refresh', '', '', `data-mode="${mode}"`)}${payloads.length ? action('select-captured', 'Select all shown', 'check') + action('clear-captured', 'Clear selection', '', 'flat') : ''}${browser ? action('manual-import', 'Enter URLs manually', '', 'flat') : action('manual-app', 'Browse for an app', 'folder', 'flat')}</div>`;
   const status = `<ul class="capture-status" aria-label="Capture status">${reports.map(report => `<li${report.error ? ' class="capture-error"' : report.detail ? ' class="capture-empty"' : ''}><div><strong>${escapeHtml(report.label)}</strong><span>${escapeHtml(report.status)}</span></div>${report.detail ? `<p>${escapeHtml(report.detail)}</p>` : ''}</li>`).join('')}</ul>`;
   const form = openDialog(title, `${header}${status}<div class="capture-results"${sections ? '' : ' hidden'}>${sections}</div>`, payloads.length ? formButtons('Add selected resources') : '');
   form.querySelector('[data-action="refresh-capture"]').focus({ preventScroll: true });
@@ -784,6 +810,7 @@ function capturedGroups(route, result) {
   if (route === 'capture-editor') return result.groups.map(group => ({ ...group, label: `VS Code · ${group.label}` }));
   if (route === 'windows') return [{ label: 'Windows apps', items: result.windows.map(entry => ({
     kind: 'application', group: 1, name: (entry.title || entry.app).slice(0, 80), target: entry.path,
+    suggested: entry.suggested, count: Number(entry.count) || 1,
   })) }];
   const windows = new Map();
   const items = result.folders.map((entry, index) => {
@@ -822,7 +849,8 @@ function renderPreview() {
   const tabTarget = isWeb && /^https?:\/\//i.test(item.target) ? new URL(item.target) : null;
   const demo = tabTarget && tabTarget.origin === location.origin && tabTarget.pathname.startsWith('/demo/');
   if (demo) tabTarget.searchParams.set('theme', document.documentElement.dataset.theme);
-  const docTarget = item.kind === 'pdf' ? '/api/pdf-preview?' + new URLSearchParams({ workspace: preview.workspace, at: preview.at, id: item.id }) : '';
+  const docTarget = item.kind !== 'pdf' ? '' : demoMode ? 'vigilant-brief.pdf' :
+    '/api/pdf-preview?' + new URLSearchParams({ workspace: preview.workspace, at: preview.at, id: item.id });
   let content = '';
   if (tabTarget) {
     content = `<iframe src="${escapeHtml(tabTarget)}" title="Preview of ${escapeHtml(item.name)}" sandbox="${demo ? 'allow-same-origin' : 'allow-scripts'}" referrerpolicy="no-referrer"></iframe>${demo ? '' : '<p class="preview-hint">If the page blocks previews, use <strong>Open resource</strong> to open it in your browser.</p>'}`;
@@ -839,7 +867,7 @@ function renderPreview() {
       if (target && state.preview === preview && state.preview.selected === item.id) target.textContent = error.message;
     });
   } else {
-    content = `<div class="app-preview">${typeIcon(item.kind)}<strong>${escapeHtml(item.name)}</strong><span>${kinds[item.kind].label}</span><p>Open this resource to view it in its desktop app.</p></div>`;
+    content = `<div class="app-preview">${typeIcon(item.kind)}<strong>${escapeHtml(item.name)}</strong><span>${kinds[item.kind].label}</span><p>${demoMode ? 'Sample desktop resource' : 'Open this resource to view it in its desktop app.'}</p></div>`;
   }
   document.querySelector('#preview-content').innerHTML = `<div class="preview-target"><span>${escapeHtml(item.target)}${item.viewer ? `<small>Opens with ${escapeHtml(item.viewer.split(/[\\/]/).pop())}</small>` : ''}</span><span class="priority" aria-label="Priority ${item.priority}">${item.priority}</span></div>${content}`;
 }
@@ -1002,6 +1030,7 @@ app.addEventListener('click', async event => {
         break;
       case 'new-project': showNewProject(); break;
       case 'structures': showStructures(); break;
+      case 'restore-lab': showRestoreLab(workspace()); break;
       case 'theme': changeTheme(button); break;
       case 'settings': showSettings(item); break;
       case 'capture-windows': await showCapturePicker(item, 'windows'); break;
@@ -1142,6 +1171,27 @@ app.addEventListener('change', event => {
 
 dialog.addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]');
+  if (button?.dataset.action === 'manual-app') {
+    showResource(workspace(), null, 'application');
+    dialog.querySelector('[data-action="pick-application"]').focus();
+  }
+  if (button?.dataset.action === 'pick-application') {
+    const form = button.form;
+    button.disabled = true;
+    try {
+      const result = await api('pick-application', { workspace: state.workspaceId });
+      if (form.isConnected && form.elements.kind.value === 'application' && result.selected) {
+        form.elements.target.value = result.target;
+        if (!form.elements.name.value.trim()) form.elements.name.value = result.name;
+        form.elements.name.focus();
+      }
+    } catch (error) {
+      if (form.isConnected) toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  if (button?.dataset.action === 'restore-lab') showRestoreLab(workspace());
   if (button?.dataset.action === 'close') dialog.close();
   if (button?.dataset.action === 'manual-import') showImport(workspace());
   if (['select-captured', 'clear-captured'].includes(button?.dataset.action)) {

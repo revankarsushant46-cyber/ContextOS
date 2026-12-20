@@ -5,11 +5,59 @@ from ctypes import wintypes
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+from threading import Lock
+from time import monotonic
 from zipfile import ZipFile
 from xml.etree import ElementTree
+
+
+APP_PREFIX = "shell:AppsFolder\\"
+_PACKAGE_ID = re.compile(r"[A-Za-z0-9.-]{3,50}_[A-Za-z0-9]{13}![A-Za-z0-9.-]{1,64}")
+_apps_lock = Lock()
+_apps_cache = {}
+_apps_expire = 0
+
+
+def installed_apps():
+    """Read Windows' registered packaged apps, independently of open process permissions."""
+    global _apps_cache, _apps_expire
+    if os.name != "nt":
+        return {}
+    with _apps_lock:
+        if monotonic() < _apps_expire:
+            return _apps_cache
+        command = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$shell = New-Object -ComObject Shell.Application
+$apps = @(foreach ($app in $shell.Namespace('shell:AppsFolder').Items()) {
+    if ($app.Path -like '*!*') {
+        [pscustomobject]@{ Name = $app.Name; AppID = $app.Path }
+    }
+})
+ConvertTo-Json -InputObject $apps -Compress
+"""
+        ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        try:
+            result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", command],
+                                    capture_output=True, timeout=8, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            rows = json.loads(result.stdout.decode("utf-8-sig"))
+            _apps_cache = {row["AppID"]: row["Name"].strip() for row in rows
+                           if isinstance(row, dict) and isinstance(row.get("Name"), str) and row["Name"].strip()
+                           and isinstance(row.get("AppID"), str) and _PACKAGE_ID.fullmatch(row["AppID"])}
+            _apps_expire = monotonic() + 120
+        except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+            _apps_cache = {}
+            _apps_expire = monotonic() + 10
+        return _apps_cache
+
+
+def registered_app(target):
+    return target.startswith(APP_PREFIX) and target[len(APP_PREFIX):] in installed_apps()
 
 
 class Blob(ctypes.Structure):
@@ -69,21 +117,28 @@ class CredentialStore:
 
 
 def pick_document():
-    result = subprocess.run([sys.executable, "-B", __file__, "pick-document"], capture_output=True,
+    return pick_local_file("pick-document")
+
+
+def pick_local_file(mode):
+    result = subprocess.run([sys.executable, "-B", __file__, mode], capture_output=True,
                             timeout=180, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
     return json.loads(result.stdout)
 
 
-def run_file_picker():
+def run_file_picker(mode):
     from tkinter import Tk, filedialog
 
     root = Tk()
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        return filedialog.askopenfilename(parent=root, title="Choose a document for ContextOS", filetypes=[
+        app = mode == "pick-application"
+        filetypes = [("Windows applications", "*.exe")] if app else [
             ("PDF and Word documents", "*.pdf *.docx *.doc"), ("PDF", "*.pdf"), ("Word", "*.docx *.doc"),
-        ])
+        ]
+        return filedialog.askopenfilename(parent=root, title="Choose an app" if app else "Choose a document for ContextOS",
+                                          filetypes=filetypes)
     finally:
         root.destroy()
 
@@ -96,9 +151,9 @@ def explorer_locations():
 $shell = New-Object -ComObject Shell.Application
 $entries = @(foreach ($item in $shell.Windows()) {
     try {
-        if ($null -ne $item -and $item.FullName -match 'explorer\\.exe$') {
+        if ($null -ne $item) {
             $folder = $item.Document.Folder.Self.Path
-            if ($folder -match '^[A-Za-z]:\\\\') {
+            if ($folder -match '^[A-Za-z]:\\\\' -and (Test-Path -LiteralPath $folder -PathType Container)) {
                 [pscustomobject]@{ name = $item.LocationName; path = $folder; window = [string]$item.HWND }
             }
         }
@@ -159,5 +214,5 @@ def document_viewers(path, windows):
     return sorted(candidates.values(), key=lambda item: (not item["open"], item["name"].casefold()))
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["pick-document"]:
-    print(json.dumps(run_file_picker()))
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in {"pick-document", "pick-application"}:
+    print(json.dumps(run_file_picker(sys.argv[1])))

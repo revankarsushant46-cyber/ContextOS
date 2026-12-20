@@ -2,11 +2,15 @@
 
 ContextOS saves a project’s folder, browser tabs, PDFs, and terminal working directories as a timestamped snapshot. Time Machine compares snapshots, and the Windows helper opens saved resources in priority order.
 
+[Next release plan](ROADMAP.md) covers faster window discovery, checks before restoring, smart priorities and moving workspaces to another laptop.
+
 ## Start on Windows
 
-1. Install Python 3.11 or newer if needed. ContextOS uses the Python standard library and requires zero package installs.
-2. Open `Start ContextOS.cmd`. The dashboard opens in your default browser at `http://127.0.0.1:8765/`.
+1. Install Python 3.11 or newer if needed. ContextOS uses the Python standard library and requires zero package installs. When sharing the ZIP, have each person extract it first.
+2. Double-click `Start ContextOS.cmd` in File Explorer on the laptop whose windows you want to capture. The dashboard opens in your default browser at `http://127.0.0.1:8765/`.
 3. Keep the helper window open during the demo. To stop it, press Ctrl+C in that window. Start it again to reopen the saved timeline.
+
+If the browser address starts with `file://`, use the Windows launcher above. The dashboard needs the local helper to load its scripts and read your workspaces.
 
 VS Code must be installed to launch editor resources. PDFs use your Windows default PDF app. Terminal folders open in Windows Terminal when available, with Command Prompt as the fallback. If a launch fails, its entry shows the reason and the heap continues with the next resource.
 
@@ -32,7 +36,11 @@ Use **Find a resource** to filter the working copy by name, location, or type. I
 3. In VS Code, run **Extensions: Install from VSIX** and select `ContextOS Capture.vsix`. Run **ContextOS: Pair VS Code** and paste the local capture pairing key. In ContextOS, **Open windows** groups tabs by paired VS Code window and editor group. Choose only the file tabs you want to save and track. The extension shares local file paths, with no file contents. [VS Code installation from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 4. **Open windows** also lists Windows apps and File Explorer folders exposed by Windows Shell. Pick the specific folders to save. Explorer tracking uses the active window title and can only distinguish unambiguous folder matches. Some native apps and Explorer versions expose only the active tab. [Windows ShellWindows](https://learn.microsoft.com/en-us/windows/win32/shell/shellwindows)
 
-**Open windows** reports each capture source separately. If Windows apps show **Nothing found**, open an app on the same Windows desktop where you started the helper and click **Refresh**. For File Explorer, open a regular local folder. If VS Code shows no files, pair the extension and open a local file tab. Available sources can still be used when another scan reports an error.
+**Open windows** reports each capture source separately. Open an app on the same Windows desktop where you started the helper and click **Refresh**. If you started the helper from a background task or remote development environment, stop it and start the launcher on your desktop. For File Explorer, open a regular local folder. For VS Code file tabs, pair the extension and open a local file. Available sources can still be used when another scan reports an error.
+
+**Windows Start menu** entries use the installed app's registered ID, so WhatsApp and WhatsApp Beta can be saved separately. A ChatGPT entry registered under the Codex package appears as **ChatGPT (Codex)**. ContextOS stores the app name and ID for these entries and reopens the app without selecting a conversation.
+
+When Windows hides executable paths, ContextOS can suggest installed apps from recognizable window titles. Check the suggested app before adding it. Multiple titles for one suggested app share a single entry. Activity for a packaged app can also use this approximate title match when tracking is enabled. Use **Import tabs** for individual browser pages or **Browse for an app** to choose a missing executable.
 
 ### Activity and smart saves
 
@@ -58,6 +66,8 @@ ContextOS can use a Windows-protected key or read one from the helper’s enviro
 
 ## Data structures
 
+Open **Restore lab** from **Restore order** or **Data structures**. Pick a snapshot to see the timestamps visited by the AVL search. Use **Next step** to remove the highest priority from the heap, or press **Play** to watch the full sequence. Select any resource in the restore order to jump to the point just before it opens. The diagram shows up to three levels of the heap. The list includes every resource. This simulation runs locally and never launches apps.
+
 | Structure | Where to see it |
 | --- | --- |
 | General tree | The workspace root branches into Code, Browser, Documents, and Apps. |
@@ -68,3 +78,14 @@ ContextOS can use a Windows-protected key or read one from the helper’s enviro
 | FIFO queue | The Python helper captures the working copy at request time and processes manual and automatic snapshot requests in arrival order. |
 
 Workspace state is stored in `local-data\workspaces.json`. The helper listens on this computer's loopback address and serves the demo pages locally. Resource capture stores paths, URLs, and priorities. If you need unsaved editor changes or running processes after a restart, use your app’s own recovery features.
+
+## Run the checks on Windows
+
+From the extracted project directory, run these commands in PowerShell with Python 3.11 or later. The checks use temporary workspaces, simulate desktop launches and mock model responses. No API key is needed.
+
+```powershell
+python -B tests/verify_contextos.py
+python -B tests/verify_contextos_upgrade.py
+python -B tests/verify_contextos_navigation.py
+python -B tests/verify_contextos_nvidia.py
+```

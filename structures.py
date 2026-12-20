@@ -93,11 +93,13 @@ class SnapshotIndex:
             return rotate_left(node)
         return node
 
-    def find(self, key):
+    def find(self, key, path=None):
         node = self.root
         visited = 0
         while node:
             visited += 1
+            if path is not None:
+                path.append(node.key)
             if key == node.key:
                 return node.value, visited
             node = node.left if key < node.key else node.right
@@ -142,3 +144,7 @@ class MaxHeap:
 
     def remaining(self):
         return len(self.items)
+
+    def visible_positions(self):
+        """Return saved positions for the top three levels of the current heap."""
+        return [-entry[1] for entry in self.items[:7]]

@@ -15,11 +15,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 tools/build_mac.py
+      - run: |
+          python3 tools/build_mac.py
+          cp ../ContextOS-macOS.zip ContextOS-macOS.zip
       - uses: actions/upload-artifact@v4
         with:
           name: mac-portable
-          path: ../ContextOS-macOS.zip
+          path: ContextOS-macOS.zip
           compression-level: 0
           if-no-files-found: error
 
@@ -46,6 +48,10 @@ jobs:
           test -x "Start ContextOS.command"
           sh -n "Start ContextOS.command"
           py="runtime/$(uname -m)/bin/python3.13"
+          node="runtime/$(uname -m)/lib/python3.13/site-packages/playwright/driver/node"
+          test -x "$node"
+          lipo "$node" -verify_arch "$(uname -m)"
+          "$node" --version
           cp -R ../../tests app/tests
           "$py" -EsB app/tests/verify_macos.py
           "$py" -EsB app/tests/verify_vault.py --web

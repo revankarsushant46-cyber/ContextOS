@@ -17,8 +17,10 @@ RUNTIMES = {
     "x86_64": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0",
 }
 WHEELS = {
-    "playwright-1.66.1-py3-none-macosx_11_0_universal2.whl":
-        "2d92ed205953b6b32005e1a75a1dd73c3a29963ae319bd110e0222bf91c787a5",
+    "playwright-1.66.1-py3-none-macosx_11_0_arm64.whl":
+        "b39d82771387f78de4e8af24663dfe2f521951c0438e2d99288e0a4d4c7585a3",
+    "playwright-1.66.1-py3-none-macosx_10_13_x86_64.whl":
+        "eaa9ede6f1b3f2c8382717284e5380d0cca778bce853f2226f797a69fc48d1e1",
     "greenlet-3.5.6-cp313-cp313-macosx_11_0_universal2.whl":
         "f96f0e30b5a95c7631b12bfe214cbc90ec8fe8cfa36920596c10514a65743519",
 }
@@ -100,15 +102,19 @@ def build():
                             continue
                         add(f"runtime/{cpu}/{name}", tar.extractfile(member).read(), name == "bin/python3.13")
             for filename in WHEELS:
+                # Keep the native Playwright driver in its matching interpreter's site directory.
+                cpu = next((c for c in RUNTIMES if filename.endswith(c + ".whl")), None)
+                prefix = f"runtime/{cpu}/lib/python3.13/site-packages/" if cpu else "app/.capture/"
                 with wheel(filename) as whl:
                     for member in whl.infolist():
                         if not member.is_dir():
-                            add("app/.capture/" + member.filename, whl.read(member),
+                            add(prefix + member.filename, whl.read(member),
                                 member.filename == "playwright/driver/node")
         with ZipFile(output) as z:
             if z.testzip():
                 raise ValueError("Corrupt ZIP")
-            for name in ["Start ContextOS.command", "app/.capture/playwright/driver/node",
+            for name in ["Start ContextOS.command",
+                         *(f"runtime/{cpu}/lib/python3.13/site-packages/playwright/driver/node" for cpu in RUNTIMES),
                          *(f"runtime/{cpu}/bin/python3.13" for cpu in RUNTIMES)]:
                 if not (z.getinfo("ContextOS/" + name).external_attr >> 16) & 0o111:
                     raise ValueError("Missing executable mode for " + name)

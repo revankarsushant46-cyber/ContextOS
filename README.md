@@ -147,3 +147,11 @@ python -B tests/verify_vault.py --web
 python -B tests/verify_recovery_ui.py
 python -B tests/verify_capture_ui.py
 ```
+
+### Automated regression checks
+The Verify application workflow runs on pull requests and main-branch pushes.
+The HTTP boundary, NVIDIA mock, vault and Mac routing checks run on Linux,
+Windows and macOS. Windows-only desktop checks additionally run on Windows.
+Run `python -B tests/verify_http_boundary.py` locally for the HTTP smoke and
+authorization checks. Browser/GUI tests remain optional and use synthetic
+local state. CI does not publish a release or require provider credentials.

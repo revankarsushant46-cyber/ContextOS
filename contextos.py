@@ -1,6 +1,7 @@
 """Local ContextOS dashboard, snapshot storage, and desktop restore helper."""
 
 import argparse
+from hashlib import sha256
 from importlib.util import find_spec
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -24,11 +25,12 @@ import webbrowser
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
-from activity import (DEFAULTS, NVIDIA_DEFAULT_MODEL, NvidiaError, WindowsDesktop, focused_since, model_provider,
+from activity import (DEFAULTS, NVIDIA_DEFAULT_MODEL, NvidiaError, WindowsDesktop, focused_since, isolate_provider_key, model_provider,
                       launchable_apps, native_match, nvidia_key, nvidia_scores, rank_resources, recent_times)
 from desktop_capture import (APP_PREFIX, CredentialStore, document_viewers, explorer_locations, pick_document,
                              pick_local_file, registered_app, word_text)
-from vault import Vault, VaultError, eligible, stage_file, stage_page
+from backups import export_pack, unpack, FOLDERS, stage_tree, manifest_files, safe_relative
+from vault import FILE_TYPES, Vault, VaultError, eligible, stage_file, stage_page
 from structures import MaxHeap, SnapshotIndex, workspace_tree
 
 
@@ -43,6 +45,13 @@ SENSITIVE_HOSTS = {"login", "signin", "auth", "account", "accounts", "mail", "we
 
 class UserError(Exception):
     pass
+
+
+class SnapshotUnavailable(UserError):
+    def __init__(self, latest):
+        super().__init__("This snapshot could not be found.")
+        self.latest = ({"at": latest["at"], "name": latest["name"], "count": len(latest["resources"])}
+                       if latest else None)
 
 
 def resource(kind, name, target, priority):
@@ -218,6 +227,8 @@ def launch(item):
     if MAC:
         path = local_path(target).resolve()
         viewer = local_path(item["viewer"]).resolve() if item.get("viewer") else None
+        if kind == "editor-file" and item.get("cursor"):
+            return mac_desktop.goto_file(path, item["cursor"])
         return mac_desktop.launch(kind, path, viewer)
     if kind == "application" and target.startswith(APP_PREFIX):
         if not registered_app(target):
@@ -249,6 +260,9 @@ def launch(item):
         if not path.is_file():
             raise UserError("The saved VS Code file could not be found.")
         editor_args, editor_folder = ["--reuse-window", str(path)], path.parent
+        if item.get("cursor"):
+            line, column = item["cursor"]
+            editor_args = ["--reuse-window", "--goto", f"{path}:{line}:{column}"]
     else:
         if not path.is_dir():
             raise UserError("The folder could not be found at its saved path.")
@@ -284,9 +298,27 @@ def launch(item):
     raise UserError("VS Code was not found. Install it or add Code.exe to PATH.")
 
 
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            json.dump(value, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            temp_path.replace(path)
+        finally:
+            handle.close()
+            temp_path.unlink(missing_ok=True)
+
+
 class ContextOS:
     def __init__(self, data_path, origin):
         self.data_path = data_path
+        self.session_path = data_path.with_suffix(".session.json")
+        self.session = None
         self.origin = origin
         self.lock = RLock()
         self.jobs = {}
@@ -318,19 +350,92 @@ class ContextOS:
         Thread(target=self.background_worker, daemon=True).start()
 
     def persist(self):
-        self.data_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.data_path.parent,
-                                         delete=False) as handle:
-            temp_path = Path(handle.name)
+        write_json(self.data_path, self.projects)
+
+    def checkpoint(self, **changes):
+        if self.session is None:
+            return
+        updated = self.session | changes
+        if updated != self.session:
+            write_json(self.session_path, updated)
+            self.session = updated
+
+    def begin_session(self):
+        with self.lock:
             try:
-                json.dump(self.projects, handle, ensure_ascii=False, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-                handle.close()
-                temp_path.replace(self.data_path)
-            finally:
-                handle.close()
-                temp_path.unlink(missing_ok=True)
+                previous = json.loads(self.session_path.read_text("utf-8"))
+                if not isinstance(previous, dict):
+                    previous = {}
+            except (FileNotFoundError, ValueError):
+                previous = {}
+            self.session = {}
+            position = previous.get("position")
+            if not isinstance(position, dict):
+                position = {}
+            interrupted = bool(previous.get("active") or previous.get("recovery"))
+            restore = previous.get("restore")
+            if (not isinstance(restore, dict) or not isinstance(restore.get("pending"), list)
+                    or not all(isinstance(key, str) for key in restore["pending"])):
+                restore = None
+            self.checkpoint(active=True, position=position, restore=restore,
+                            recovery=uuid4().hex if interrupted else None)
+
+    def end_session(self):
+        with self.lock:
+            if self.activity_dirty:
+                self.persist()
+            # Keep an unfinished launch marked even on Ctrl+C.
+            self.checkpoint(active=bool(self.session.get("restore")), recovery=None)
+
+    @staticmethod
+    def revision(resources):
+        return sha256(json.dumps(resources, sort_keys=True).encode()).hexdigest()
+
+    def session_view(self):
+        if self.session is None:
+            return None
+        result = {"position": self.session["position"], "recovery": self.session["recovery"]}
+        if result["recovery"] and self.session["restore"]:
+            result["restore"] = self.session["restore"]
+        return result
+
+    def session_action(self, route, workspace, body):
+        if self.session is None:
+            raise UserError("Session tracking is unavailable.")
+        if route == "session-position":
+            tab = body.get("tab")
+            if tab not in ("workspace", "timeline", "compare", "activity"):
+                raise UserError("Unknown view.")
+            position = {"workspace": workspace["id"], "tab": tab}
+            for key in ("selected", "before", "after"):
+                at = body.get(key)
+                if isinstance(at, str) and self.indices[workspace["id"]].find(at)[0]:
+                    position[key] = at
+            self.checkpoint(position=position)
+            return {"ok": True}
+        if not self.session["recovery"] or self.session["recovery"] != body.get("recovery"):
+            raise UserError("This recovery has already been handled. Refresh the dashboard.")
+        if route == "dismiss-session":
+            self.checkpoint(recovery=None, restore=None)
+            return {"ok": True}
+        interrupted = self.session["restore"]
+        if interrupted:
+            if interrupted.get("workspace") != workspace["id"]:
+                raise UserError("Choose the interrupted workspace.")
+            working = interrupted.get("at") is None
+            saved = workspace if working else self.find_snapshot(workspace, interrupted.get("at"))[0]
+            if interrupted.get("revision") != self.revision(saved["resources"]):
+                raise UserError("Resources changed. Dismiss this recovery and review the current resources.")
+            pending = interrupted.get("pending")
+            if not isinstance(pending, list) or not pending or not all(isinstance(k, str) for k in pending):
+                raise UserError("No remaining launches. Check the last item manually.")
+            if not set(pending) <= {item["id"] for item in saved["resources"]}:
+                raise UserError("The saved snapshot changed. Preview it again.")
+            return self.start_restore(workspace, {"at": saved["at"], "offline": interrupted.get("offline") is True},
+                                      set(pending), working=working)
+        if not workspace["resources"] or self.revision(workspace["resources"]) != body.get("revision"):
+            raise UserError("The working copy changed. Refresh and review it again.")
+        return self.start_restore(workspace, {}, working=True)
 
     def find_project(self, workspace_id):
         for workspace in self.projects:
@@ -342,8 +447,9 @@ class ContextOS:
         with self.lock:
             installed = ((ROOT / ".capture/playwright/sync_api/__init__.py").is_file()
                          or find_spec("playwright") is not None)
-            return {"platform": "darwin" if MAC else sys.platform, "capture_installed": installed, "projects": [{
+            return {"protection": self.vault.protection.status(), "session": self.session_view(), "platform": "darwin" if MAC else sys.platform, "capture_installed": installed, "projects": [{
                 "id": item["id"], "name": item["name"], "description": item["description"],
+                "revision": self.revision(item["resources"]) if self.session and self.session["recovery"] else None,
                 "tree": workspace_tree(item["name"], item["resources"]).to_dict(),
                 "snapshots": [{"name": saved["name"], "at": saved["at"], "count": len(saved["resources"]),
                                "offline": sum("copy" in e["assets"] for e in saved.get("vault", {}).values()),
@@ -361,8 +467,29 @@ class ContextOS:
             raise UserError("Choose a snapshot.")
         item, visited = self.indices[workspace["id"]].find(at, path)
         if item is None:
-            raise UserError("This snapshot could not be found.")
+            raise SnapshotUnavailable(next(self.indices[workspace["id"]].newest_first(), None))
         return item, visited
+
+    def replacement(self, workspace, body):
+        """Validate the original snapshot and the working path again after the native picker closes."""
+        saved, _ = self.find_snapshot(workspace, body.get("at"))
+        original = saved["resources"][self.resource_position(saved["resources"], body.get("id"))]
+        if original["kind"] == "tab" or check_resource(original)[0] != "Missing":
+            raise UserError("The saved item is no longer missing. Preview again.")
+        current = next((r for r in workspace["resources"] if r["id"] == original["id"]), None)
+        if (current is None) != (body.get("add") is True) or (current and any(
+                current.get(k) != original.get(k) for k in ("target", "kind", "viewer"))):
+            raise UserError("The working copy has changed. Check the resource before replacing it.")
+        source = current or original
+        candidate = dict(source, target=string_field(body, "target", 4096),
+                         priority=source.get("base_priority", source["priority"]))
+        if body.get("default_viewer") is True:
+            candidate.pop("viewer", None)
+            candidate.pop("prefer_existing", None)
+        item = clean_resource(candidate)
+        if item["kind"] != original["kind"] or check_resource(item)[0] != "Ready":
+            raise UserError("Choose an existing replacement of the same type and check its viewer.")
+        return item | {"id": original["id"]}
 
     def update_workspace(self, workspace, action, body):
         previous = workspace | {"undo": workspace["undo"].copy(), "redo": workspace["redo"].copy()}
@@ -380,12 +507,12 @@ class ContextOS:
                 updated = deepcopy(saved["resources"])
                 for item in updated:
                     item["priority"] = item.pop("base_priority", item["priority"])
-            elif action in {"add", "edit"}:
-                item = clean_resource(body)
+            elif action in {"add", "edit", "relink"}:
+                item = self.replacement(workspace, body) if action == "relink" else clean_resource(body)
                 lookup = {resource_key(other) for other in current if other["id"] != body.get("id") or action == "add"}
                 if resource_key(item) in lookup:
                     raise UserError("This resource is already in the workspace.")
-                if action == "add":
+                if action == "add" or (action == "relink" and body.get("add") is True):
                     updated.append(item)
                 else:
                     position = self.resource_position(current, body.get("id"))
@@ -455,7 +582,7 @@ class ContextOS:
                                                              f"<style>{css}</style>"))
         return ""
 
-    def stage_selection(self, resources, chosen, folder):
+    def stage_selection(self, resources, chosen, folder, layout=False):
         staged = {}
         for item in resources:
             rid, target = item["id"], item["target"]
@@ -466,7 +593,9 @@ class ContextOS:
                     demo = self.demo_html(target)
                     if not demo and (not target.startswith("https://") or capture_url(target) != target):
                         raise VaultError("Use a public HTTPS page without sensitive paths, query or fragment.")
-                    staged[rid] = stage_page(target, folder, demo)
+                    staged[rid] = stage_page(target, folder, demo, layout)
+                elif item["kind"] in FOLDERS:
+                    staged[rid] = stage_tree(local_path(target), folder, self.data_path.parent.resolve(), stage_file)
                 else:
                     path = local_path(target).resolve(strict=True)
                     local_path(str(path))
@@ -479,21 +608,53 @@ class ContextOS:
                 staged[rid] = str(exc) if isinstance(exc, VaultError) else "File or page unavailable. Check the source."
         return staged
 
+    @staticmethod
+    def backup_files(workspace):
+        paths = workspace.get("settings", {}).get("backup_files", {})
+        return {r["id"]: r["target"] for r in workspace["resources"]
+                if paths.get(r["id"]) == r["target"] and eligible(r)}
+
+    @staticmethod
+    def file_versions(paths):
+        versions = {}
+        for key, target in paths.items():
+            try:
+                stat = Path(target).stat()
+                versions[key] = [target, stat.st_mtime_ns, stat.st_size, stat.st_ino]
+            except (OSError, ValueError):
+                versions[key] = [target, None]
+        return versions
+
     def enqueue(self, workspace, body, automatic=False):
         name = string_field(body, "name", 80)
         smart = automatic or body.get("smart") is True
         settings = workspace.get("settings", {})
-        chosen = [] if automatic else body.get("archive", [])
-        if not isinstance(chosen, list) or len(chosen) > 21 or not all(isinstance(k, str) for k in chosen):
+        chosen = list(self.backup_files(workspace)) if automatic else body.get("archive", [])
+        if not isinstance(chosen, list) or len(chosen) > 22 or not all(isinstance(k, str) for k in chosen):
             raise UserError("Select up to 20 files and one page.")
         selected = [item for item in workspace["resources"] if item["id"] in chosen]
         pages = sum(item["kind"] == "tab" for item in selected)
-        if (len(chosen) != len(selected) or pages > 1 or len(selected) - pages > 20
-                or any(item["kind"] != "tab" and not eligible(item) for item in selected)):
-            raise UserError("Choose up to 20 supported files and one website from this workspace.")
+        folders = sum(item["kind"] in FOLDERS for item in selected)
+        if (len(chosen) != len(selected) or pages > 1 or folders > 1 or len(selected) - pages - folders > 20
+                or any(item["kind"] != "tab" and item["kind"] not in FOLDERS and not eligible(item) for item in selected)):
+            raise UserError("Choose up to 20 supported files, one folder and one webpage.")
+        if chosen and self.vault.protection.locked:
+            raise UserError("Unlock the vault before saving offline copies.")
         job = {"id": uuid4().hex, "status": "Queued", "ahead": self.queue.qsize()}
+        if body.get("layout") is True:
+            job["layout"] = True
         self.jobs[job["id"]] = job
-        self.queue.put((job, workspace, name, chosen, deepcopy(workspace["resources"]), automatic, smart,
+        frozen = deepcopy(workspace["resources"])
+        cursors = {os.path.normcase(tab["target"]): tab["cursor"]
+                   for group in self.capture_sources.values()
+                   if group["source"] == "VS Code" and time.monotonic() - group["tick"] <= 95
+                   for tab in group["items"] if tab.get("cursor")}
+        for resource_item in frozen:
+            if resource_item["kind"] == "editor-file":
+                position = cursors.get(os.path.normcase(resource_item["target"]))
+                if position:
+                    resource_item["cursor"] = position
+        self.queue.put((job, workspace, name, chosen, frozen, automatic, smart,
                         deepcopy(workspace.get("activity", [])) if smart else [], settings.get("model", ""), model_provider(settings)))
         return job.copy()
 
@@ -512,8 +673,10 @@ class ContextOS:
 
     def commit_save(self, job, workspace, name, chosen, resources, automatic, smart, activity, model, provider):
         original = deepcopy(resources)
+        versions = self.file_versions({r["id"]: r["target"] for r in resources
+                                       if r["id"] in chosen}) if automatic and chosen else None
         with tempfile.TemporaryDirectory(dir=self.data_path.parent) as temp:
-            staged = self.stage_selection(resources, chosen, Path(temp)) if chosen else {}
+            staged = self.stage_selection(resources, chosen, Path(temp), job.get("layout", False)) if chosen else {}
             ranking = self.rank(resources, activity, model, provider) if smart else "Manual"
             with self.lock:
                 now = datetime.now(timezone.utc)
@@ -526,13 +689,21 @@ class ContextOS:
                 if staged:
                     saved["vault"] = self.vault.install(staged)
                 history.append(saved)
+                previous_versions = workspace.get("backup_versions")
+                if versions is not None:
+                    workspace["backup_versions"] = versions
                 dirty = workspace.get("dirty_since")
-                if workspace["resources"] == original:
+                if ([{k: v for k, v in r.items() if k != "cursor"} for r in workspace["resources"]]
+                        == [{k: v for k, v in r.items() if k != "cursor"} for r in original]):
                     workspace.pop("dirty_since", None)
                 try:
                     self.persist()
                 except OSError:
                     history.pop()
+                    if previous_versions is None:
+                        workspace.pop("backup_versions", None)
+                    else:
+                        workspace["backup_versions"] = previous_versions
                     if dirty:
                         workspace["dirty_since"] = dirty
                     for entry in saved.get("vault", {}).values():
@@ -646,6 +817,10 @@ class ContextOS:
                     group = row.get("group", 1)
                     items.append({"kind": kind, "target": target, "name": name or kind,
                                   "group": group if type(group) is int and 1 <= group <= 100 else 1})
+                    cursor = row.get("cursor")
+                    if (kind == "editor-file" and isinstance(cursor, list) and len(cursor) == 2
+                            and all(type(n) is int and 1 <= n <= 10000000 for n in cursor)):
+                        items[-1]["cursor"] = cursor
         profile = body.get("label", "")
         label = " ".join(profile.split())[:30] if isinstance(profile, str) else ""
         self.capture_sources[key] = {"source": source, "label": label or source, "tick": tick, "items": items}
@@ -670,6 +845,11 @@ class ContextOS:
             packages = any(row["kind"] == "application" and row["target"].startswith(APP_PREFIX)
                            for item in tracking for row in item["resources"])
         window = self.desktop.foreground(include_packages=packages) if tracking and self.desktop else None
+        # Disk checks stay outside the workspace lock, including on mounted drives.
+        with self.lock:
+            watches = {w["id"]: self.backup_files(w) for w in self.projects
+                       if w.get("settings", {}).get("auto") and w["settings"].get("backup_files")}
+        versions = {key: self.file_versions(paths) for key, paths in watches.items()}
         with self.lock:
             now, tick = datetime.now(timezone.utc), int(time.monotonic())
             for workspace in self.projects:
@@ -677,6 +857,10 @@ class ContextOS:
                 if settings["track"]:
                     self.record_focus(workspace, "macOS" if MAC else "Windows", native_match(workspace["resources"], window), now, tick, 10)
                 if settings["auto"] and workspace["resources"]:
+                    observed = versions.get(workspace["id"])
+                    if observed and watches[workspace["id"]] == self.backup_files(workspace):
+                        if observed != workspace.get("backup_versions") and not workspace.get("dirty_since"):
+                            workspace["dirty_since"] = timestamp(now)
                     self.check_automatic_save(workspace, settings, now, tick)
                 if settings.get("live") and workspace["resources"]:
                     self.request_priorities(workspace)
@@ -686,6 +870,8 @@ class ContextOS:
                 self.last_activity_write = tick
 
     def check_automatic_save(self, workspace, settings, now, tick):
+        if self.vault.protection.locked and self.backup_files(workspace):
+            return
         delay = settings["minutes"] * 60
         previous_attempt = self.auto_attempts.get(workspace["id"])
         if previous_attempt is not None and tick - previous_attempt < delay:
@@ -711,16 +897,26 @@ class ContextOS:
             raise UserError("Choose a supported priority provider.")
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{0,100}", model):
             raise UserError("Enter only the model ID. Put your API key in the terminal environment.")
+        if "nvapi-" in model.lower() or (nvidia_key() and nvidia_key() in model):
+            raise UserError("Enter the model ID only. Never paste a key in this field.")
         if provider == "ollama" and (not model or "cloud" in model.lower()):
             raise UserError("Enter the name of an installed local Ollama model.")
         if provider == "nvidia":
             model = self.nvidia_model(model)
         elif provider == "rules":
             model = ""
+        files = body.get("backup_files", {})
+        allowed = {r["id"]: r["target"] for r in workspace["resources"] if eligible(r)}
+        if (not isinstance(files, dict) or len(files) > 20
+                or any(key not in allowed or allowed[key] != path for key, path in files.items())):
+            raise UserError("Choose up to 20 supported files. Reopen Smart saves if a path changed.")
         before = workspace.copy()
         workspace["settings"] = {"track": body.get("track") is True, "auto": body.get("auto") is True, "live": body.get("live") is True,
                                  "minutes": minutes, "model": model, "provider": provider}
-        if workspace["settings"]["auto"] and not before.get("settings", {}).get("auto"):
+        if files and workspace["settings"]["auto"]:
+            workspace["settings"]["backup_files"] = files
+        if workspace["settings"]["auto"] and (not before.get("settings", {}).get("auto")
+                                              or files != before.get("settings", {}).get("backup_files", {})):
             workspace["dirty_since"] = timestamp(datetime.now(timezone.utc))
         try:
             self.persist()
@@ -848,6 +1044,101 @@ class ContextOS:
                 "resources": [{key: item[key] for key in ("name", "kind", "priority")}
                               for item in resources]}
 
+    def import_pack(self, body):
+        name = string_field(body, "name", 60)
+        if any(p["name"].casefold() == name.casefold() for p in self.projects):
+            raise UserError("Choose a new workspace name.")
+        path = local_path(string_field(body, "target", 4096))
+        if self.vault.protection.locked:
+            raise UserError("Unlock the destination vault first.")
+        run_id = uuid4().hex
+        original = set(self.vault.sizes)
+        items, staged, links = [], {}, {}
+        with tempfile.TemporaryDirectory(dir=self.data_path.parent) as tmp:
+            for kind, label, priority, ext, blobs, linked, cursor in unpack(path, body.get("password"), Path(tmp), FILE_TYPES):
+                item = resource(kind, label, "imported" + ext, priority)
+                item.update(cursor)
+                links[item["id"]] = linked
+                items.append(item)
+                staged[item["id"]] = blobs
+            try:
+                entries = self.vault.install(staged)
+                for item in items:
+                    entry = entries[item["id"]]
+                    if "error" in entry:
+                        raise VaultError(entry["error"])
+                    item["target"] = str(self.vault.recover(item, entry, run_id))
+                for item in list(items):
+                    for kind, label, rel, priority, cursor in links[item["id"]]:
+                        target = Path(item["target"]) if rel == "." else Path(item["target"]) / safe_relative(rel)
+                        items.append(resource(kind, label, str(target), priority) | cursor)
+                saved = snapshot("Imported offline copies", items, datetime.now(timezone.utc))
+                saved["vault"] = entries
+                imported = project(name, "Imported from an encrypted transfer", items, [saved])
+                self.projects.append(imported)
+                try:
+                    self.persist()
+                except OSError:
+                    self.projects.pop()
+                    raise
+            except (VaultError, OSError):
+                for digest in set(self.vault.sizes) - original:
+                    (self.vault.root / digest).unlink(missing_ok=True)
+                    self.vault.sizes.pop(digest, None)
+                shutil.rmtree(self.vault.exports / run_id, ignore_errors=True)
+                self.vault.reindex(self.projects)
+                raise
+        index = SnapshotIndex()
+        index.insert(saved["at"], saved)
+        self.indices[imported["id"]] = index
+        self.vault.reindex(self.projects)
+        return {"id": imported["id"], "state": self.view()}
+
+    def file_history(self, workspace, body):
+        rid = string_field(body, "id", 32)
+        member = body.get("member")
+        rows, members = [], set()
+        for saved in self.indices[workspace["id"]].newest_first():
+            entry = saved.get("vault", {}).get(rid, {})
+            assets = entry.get("assets", {})
+            digest = assets.get("copy")
+            if not digest:
+                continue
+            size = entry.get("bytes", self.vault.sizes.get(digest, 0))
+            if entry.get("tree"):
+                try:
+                    files, _ = manifest_files(self.vault.read(digest), assets)
+                except VaultError:
+                    continue
+                members.update(files)
+                if member:
+                    digest = files.get(member)
+                    if not digest:
+                        continue
+                    size = self.vault.sizes.get(digest, 0)
+            elif member:
+                continue
+            rows.append({"name": saved["name"], "at": saved["at"], "size": size,
+                         "same": bool(rows and rows[-1]["digest"] == digest), "digest": digest})
+        for row in rows:
+            row.pop("digest")
+        return {"versions": rows, "members": sorted(members)}
+
+    def protect(self, body):
+        mode = body.get("mode")
+        if self.queue.unfinished_tasks or any(r["status"] == "Running" for r in self.restores.values()):
+            raise UserError("Wait for saves and restores to finish first.")
+        if mode == "lock":
+            self.vault.protection.key = None
+        elif mode in {"enable", "unlock"}:
+            try:
+                self.vault.protection.unlock(self.vault, body.get("password"), mode == "enable")
+            except VaultError as exc:
+                raise UserError(str(exc)) from None
+        else:
+            raise UserError("Choose a valid vault action.")
+        return self.view()
+
     def vault_status(self, saved):
         rows = []
         for item in saved["resources"]:
@@ -855,12 +1146,17 @@ class ContextOS:
             assets = entry.get("assets", {})
             digest = assets.get("copy")
             roles = [role for role, key in assets.items()
-                     if key in self.vault.sizes and (self.vault.root / key).is_file()]
+                     if role in ("copy", "text", "preview", "layout") and key in self.vault.sizes
+                     and (self.vault.root / key).is_file()]
             issue = entry.get("error", "")
             if digest and "copy" not in roles:
                 issue = "Offline copy missing"
             if "copy" in roles:
                 label = "Offline PDF" if item["kind"] == "tab" else "Saved version"
+                if entry.get("tree"):
+                    label = f'{entry["files"]} files · {entry["skipped"]} excluded'
+                    if any(key not in self.vault.sizes for key in assets.values()):
+                        issue = "Some folder contents are unavailable"
             elif item["kind"] == "tab":
                 label = "Skip website"
             elif item["kind"] == "application" and item["target"].startswith(APP_PREFIX):
@@ -868,7 +1164,7 @@ class ContextOS:
             else:
                 label = "Open original" if Path(item["target"]).exists() else "Missing original"
             rows.append({"id": item["id"], "name": item["name"], "kind": item["kind"], "roles": roles,
-                         "size": self.vault.sizes.get(digest, 0), "label": label, "issue": issue,
+                         "size": entry.get("bytes", self.vault.sizes.get(digest, 0)), "label": label, "issue": issue,
                          "warning": entry.get("warning", ""), "priority": item["priority"]})
         return {"rows": sorted(rows, key=lambda row: -row["priority"]), "stats": self.vault.stats(),
                 "pinned": saved.get("pinned", False), "folder": str(self.vault.exports.resolve())}
@@ -879,6 +1175,8 @@ class ContextOS:
             raise UserError("No matching restore in this workspace.")
         if action == "stop-restore":
             if previous["status"] == "Running":
+                if not previous["preview"]:
+                    self.checkpoint(restore=None)
                 previous["stopping"] = True
             return {"status": previous["status"]}
         if previous["status"] == "Running" or previous.get("continued"):
@@ -894,14 +1192,21 @@ class ContextOS:
             targets = set(previous["targets"]) - finished
         if not targets:
             raise UserError("There are no remaining resources to open.")
-        result = self.start_restore(workspace, {"at": previous["at"], "offline": previous.get("offline", False)}, targets)
+        working = previous["at"] is None
+        if working and previous.get("revision") != self.revision(workspace["resources"]):
+            raise UserError("Working copy changed. Review the updated resources before opening them.")
+        result = self.start_restore(workspace, {"at": previous["at"], "offline": previous.get("offline", False)},
+                                    targets, working=working)
         previous["continued"] = result["id"]
         return result
 
-    def start_restore(self, workspace, body, targets=None):
+    def start_restore(self, workspace, body, targets=None, working=False):
         if any(run["status"] == "Running" for run in self.restores.values()):
             raise UserError("A restore is already in progress.")
-        saved, visited = self.find_snapshot(workspace, body.get("at"))
+        if working:
+            saved, visited = {"name": "Working copy", "at": None, "resources": workspace["resources"]}, 0
+        else:
+            saved, visited = self.find_snapshot(workspace, body.get("at"))
         preview = body.get("preview") is True
         resources = [item for item in saved["resources"] if targets is None or item["id"] in targets]
         run = {"id": uuid4().hex, "workspace": workspace["id"], "name": saved["name"],
@@ -910,32 +1215,78 @@ class ContextOS:
                "visits": visited, "steps": []}
         entries = None
         if body.get("offline") is True and not preview:
+            if self.vault.protection.locked:
+                raise UserError("Unlock the vault to restore offline.")
             entries = saved.get("vault", {})
             run["offline"] = True
+        if not preview:
+            run["revision"] = self.revision(saved["resources"])
+            self.checkpoint(recovery=None, restore=self.launch_record(run, run["targets"]))
         self.restores[run["id"]] = run
         Thread(target=self.restore_worker, args=(run, deepcopy(resources), entries), daemon=True).start()
         return deepcopy(run)
 
+    @staticmethod
+    def launch_record(run, pending, uncertain=None):
+        return {"workspace": run["workspace"], "at": run["at"], "offline": run.get("offline", False),
+                "pending": pending, "uncertain": uncertain, "revision": run.get("revision")}
+
     def restore_worker(self, run, resources, entries=None):
+        try:
+            self.process_restore(run, resources, entries)
+        except OSError:
+            with self.lock:
+                run["status"] = "Interrupted"
+                run["error"] = "Could not record restore progress. Check available disk space."
+
+    def process_restore(self, run, resources, entries):
         heap = MaxHeap(resources)
+        pending = dict.fromkeys(run["targets"])
+        # Resolve nested paths even when a terminal outranks the project itself.
+        tree = None
+        restored_root = None
+        if entries:
+            original, _ = self.find_snapshot(self.find_project(run["workspace"]), run["at"])
+            tree = next((r for r in original["resources"] if entries.get(r["id"], {}).get("tree")), None)
         while heap:
             with self.lock:
                 if run.get("stopping"):
+                    if not run["preview"]:
+                        self.checkpoint(restore=None)
                     run["status"] = "Stopped"
                     return
                 item = heap.pop()
+                if not run["preview"] and self.session is not None:
+                    # Record the uncertain launch before asking the OS to open anything.
+                    pending.pop(item["id"])
+                    self.checkpoint(restore=self.launch_record(run, list(pending), item["id"]))
             outcome, message = "", ""
             if run["preview"]:
                 outcome, message = check_resource(item)
             else:
                 try:
                     entry = (entries or {}).get(item["id"], {})
-                    if "copy" in entry.get("assets", {}):
+                    nested = None
+                    if (tree and item["kind"] in FOLDERS | {"terminal", "editor-file", "pdf", "document"}
+                            and (tree["id"] == item["id"] or not entry.get("assets"))):
+                        try:
+                            nested = Path(item["target"]).relative_to(tree["target"])
+                        except ValueError:
+                            pass
+                    if nested is not None and ".." not in nested.parts:
+                        if restored_root is None:
+                            with self.lock:
+                                restored_root = self.vault.recover(tree, entries[tree["id"]], run["id"])
+                        path = restored_root / nested
+                        if not path.exists():
+                            raise VaultError("This path was excluded from the folder backup.")
+                        outcome, message = "Recovered", str(path)
+                        launch(item | {"target": str(path), "viewer": None})
+                    elif "copy" in entry.get("assets", {}):
                         with self.lock:
                             path = self.vault.recover(item, entry, run["id"])
                         outcome, message = "Recovered", str(path)
-                        kind = "editor-file" if item["kind"] == "editor-file" else (
-                            "document" if item["kind"] == "document" else "pdf")
+                        kind = "pdf" if item["kind"] == "tab" else item["kind"]
                         launch(item | {"target": str(path), "kind": kind, "viewer": None})
                     elif entries is not None and item["kind"] == "tab":
                         outcome, message = "Skipped", "No offline page saved"
@@ -953,6 +1304,8 @@ class ContextOS:
             if heap:
                 time.sleep(0.08 if run["preview"] else 0.3)
         with self.lock:
+            if not run["preview"]:
+                self.checkpoint(restore=None)
             run["status"] = "Complete"
 
     def dispatch(self, route, body):
@@ -965,6 +1318,15 @@ class ContextOS:
                 return {"windows": launchable_apps(self.desktop.open_windows(suggest_apps=True))}
             except OSError as error:
                 raise UserError(str(error)) from None
+        if route == "forget-nvidia":
+            with self.lock:
+                workspace = self.find_project(body.get("workspace"))
+                if MAC or body.get("confirm") is not True:
+                    raise UserError("Confirm removal of the Windows key.")
+                self.credentials.forget()
+                self.provider_checks.clear()
+                self.priority_cache.clear()
+                return {"status": self.provider_status(workspace)}
         if route in {"test-nvidia", "replace-nvidia"}:
             with self.lock:
                 workspace = self.find_project(body.get("workspace"))
@@ -990,6 +1352,8 @@ class ContextOS:
                 raise UserError(str(error)) from None
             with self.lock:
                 if change:
+                    if stored != self.credentials.key:
+                        raise UserError("The key changed during verification. Try again.")
                     try:
                         self.credentials.replace(candidate)
                     except OSError:
@@ -1000,7 +1364,7 @@ class ContextOS:
                     raise UserError("The key changed while the test was running. Test the new key again.")
                 self.set_provider_check(model, "connected")
                 return {"model": model, "status": self.provider_status(workspace, model)}
-        if route in {"pick-document", "pick-application", "pick-folder", "document-viewers", "capture-explorer"}:
+        if route in {"pick-editor-file", "pick-document", "pick-application", "pick-folder", "document-viewers", "capture-explorer"}:
             with self.lock:
                 self.find_project(body.get("workspace"))
             if route == "capture-explorer":
@@ -1011,7 +1375,7 @@ class ContextOS:
             try:
                 if MAC and route != "document-viewers":
                     selected = mac_desktop.pick(route)
-                elif route in {"pick-application", "pick-folder"}:
+                elif route in {"pick-editor-file", "pick-application", "pick-folder"}:
                     if not self.desktop:
                         raise UserError("The chooser requires a Windows desktop.")
                     selected = pick_local_file(route)
@@ -1022,6 +1386,10 @@ class ContextOS:
             if not selected:
                 return {"selected": False}
             path = local_path(selected)
+            if route == "pick-editor-file":
+                if not path.is_file():
+                    raise UserError("Choose an existing file.")
+                return {"selected": True, "target": str(path), "name": path.name}
             if route == "pick-folder":
                 if not path.is_dir():
                     raise UserError("Choose an existing local folder.")
@@ -1061,7 +1429,9 @@ class ContextOS:
                 self.indices[workspace["id"]] = SnapshotIndex()
                 return {"id": workspace["id"], "state": self.view()}
             workspace = self.find_project(body.get("workspace"))
-            if route in {"add", "edit", "remove", "undo", "redo", "load", "import-tabs", "import-resources"}:
+            if route in {"session-position", "dismiss-session", "resume-session"}:
+                return self.session_action(route, workspace, body)
+            if route in {"add", "edit", "relink", "remove", "undo", "redo", "load", "import-tabs", "import-resources"}:
                 return self.update_workspace(workspace, route, body)
             if route == "activity":
                 return self.activity_view(workspace)
@@ -1078,6 +1448,22 @@ class ContextOS:
                         "priorities": self.priority_cache.get(workspace["id"]), "provider": self.provider_status(workspace)}
             if route == "pairing":
                 return {"key": self.pairing_key(create=True)}
+            if route in {"vault-export", "vault-import"}:
+                try:
+                    if route == "vault-import":
+                        return self.import_pack(body)
+                    saved, _ = self.find_snapshot(workspace, body.get("at"))
+                    return export_pack(self.vault, saved, body.get("password"))
+                except VaultError as exc:
+                    raise UserError(str(exc)) from None
+            if route == "vault-protect":
+                return self.protect(body)
+            if route == "vault-history":
+                if self.vault.protection.locked:
+                    raise UserError("Unlock the vault to view versions.")
+                if body.get("member") is not None and not isinstance(body["member"], str):
+                    raise UserError("Choose a file.")
+                return self.file_history(workspace, body)
             if route == "vault-folder":
                 self.vault.exports.mkdir(parents=True, exist_ok=True)
                 if MAC:
@@ -1104,9 +1490,22 @@ class ContextOS:
                         item = rows[self.resource_position(rows, body.get("id"))]
                         entry = saved.get("vault", {}).get(item["id"], {})
                         role = body.get("role")
-                        if role not in ("copy", "text", "preview"):
+                        if role not in ("copy", "text", "preview", "layout"):
                             raise UserError("Select a valid offline format.")
-                        path = self.vault.recover(item, entry, uuid4().hex, role)
+                        if body.get("member"):
+                            member = string_field(body, "member", 1000)
+                            if not entry.get("tree"):
+                                raise UserError("Choose a project folder.")
+                            files, _ = manifest_files(self.vault.read(entry["assets"]["copy"]), entry["assets"])
+                            if member not in files:
+                                raise UserError("This file is unavailable in that version.")
+                            path = self.vault.exports / uuid4().hex / safe_relative(member)
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            data = self.vault.read(files[member])
+                            with path.open("xb") as out:
+                                out.write(data)
+                        else:
+                            path = self.vault.recover(item, entry, uuid4().hex, role)
                         return {"path": str(path)}
                 except VaultError as exc:
                     raise UserError(str(exc)) from None
@@ -1147,8 +1546,11 @@ class ContextOS:
                     if not newest:
                         raise UserError("Save a snapshot first.")
                     at = newest["at"]
+                if body.get("offline") is True and self.vault.protection.locked:
+                    raise UserError("Unlock the vault to teleport offline.")
                 updated = self.update_workspace(workspace, "load", {"at": at})
-                return {"state": updated, "at": at, "run": self.start_restore(workspace, {"at": at})}
+                run = self.start_restore(workspace, {"at": at, "offline": body.get("offline") is True})
+                return {"state": updated, "at": at, "run": run}
             raise UserError("Unknown action.")
 
     def document_path(self, params):
@@ -1221,7 +1623,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
-        if not self.valid_host():
+        if not self.valid_host() or (self.path.startswith("/api/") and
+                self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")):
             self.send(403, {"error": "Use the local ContextOS address."})
             return
         url = urlsplit(self.path)
@@ -1312,6 +1715,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = app.browser_focus(body) if path == "/api/browser-focus" else app.editor_focus(body)
             else:
                 result = app.dispatch(path[5:], body)
+        except SnapshotUnavailable as error:
+            self.send(400, {"error": str(error), "code": "snapshot_unavailable", "latest": error.latest}, cors=cors)
         except UserError as error:
             self.send(400, {"error": str(error)}, cors=cors)
         except OSError:
@@ -1329,18 +1734,18 @@ def main():
     parser.add_argument("--data", type=Path, default=ROOT / "local-data" / "workspaces.json")
     parser.add_argument("--open", action="store_true", help="Open the dashboard in the default browser.")
     options = parser.parse_args()
+    isolate_provider_key()
     with ThreadingHTTPServer(("127.0.0.1", options.port), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         server.app = ContextOS(options.data, origin)
+        server.app.begin_session()
         print(f"ContextOS is ready at {origin}. Press Ctrl+C to stop.", flush=True)
         if options.open:
             Timer(0.3, webbrowser.open, args=(origin,)).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            with server.app.lock:
-                if server.app.activity_dirty:
-                    server.app.persist()
+            server.app.end_session()
 
 
 if __name__ == "__main__":

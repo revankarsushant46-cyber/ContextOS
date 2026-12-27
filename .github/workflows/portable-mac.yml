@@ -12,13 +12,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - run: |
           python3 tools/build_mac.py
           cp ../ContextOS-macOS.zip ContextOS-macOS.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac-portable
           path: ContextOS-macOS.zip
@@ -34,10 +34,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: mac-portable
       - name: Test extracted runtime, helper, desktop API and offline recovery
@@ -54,6 +54,7 @@ jobs:
           "$node" --version
           cp -R ../../tests app/tests
           "$py" -EsB app/tests/verify_macos.py
+          "$py" -EsB app/tests/verify_projects.py
           "$py" -EsB app/tests/verify_vault.py --web
           "$py" -EsB app/contextos.py --port 18765 &
           pid=$!
@@ -67,7 +68,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: mac-portable
       - name: Publish beta 2 once, preserving the original Windows build

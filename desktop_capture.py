@@ -99,6 +99,11 @@ class CredentialStore:
             except (OSError, UnicodeError):
                 self.load_failed = True
 
+    def forget(self):
+        self.path.unlink(missing_ok=True)
+        self.key = ""
+        self.load_failed = False
+
     def replace(self, value):
         contents = protect(value.encode("utf-8"))
         with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as file:
@@ -135,6 +140,8 @@ def run_file_picker(mode):
     try:
         if mode == "pick-folder":
             return filedialog.askdirectory(parent=root, title="Choose a folder for ContextOS", mustexist=True)
+        if mode == "pick-editor-file":
+            return filedialog.askopenfilename(parent=root, title="Choose a file for VS Code")
         app = mode == "pick-application"
         filetypes = [("Windows applications", "*.exe")] if app else [
             ("PDF and Word documents", "*.pdf *.docx *.doc"), ("PDF", "*.pdf"), ("Word", "*.docx *.doc"),
@@ -227,5 +234,5 @@ def document_viewers(path, windows):
     return sorted(candidates.values(), key=lambda item: (not item["open"], item["name"].casefold()))
 
 
-if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in {"pick-document", "pick-application", "pick-folder"}:
+if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in {"pick-editor-file", "pick-document", "pick-application", "pick-folder"}:
     print(json.dumps(run_file_picker(sys.argv[1])))

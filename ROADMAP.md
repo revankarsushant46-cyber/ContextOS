@@ -14,11 +14,13 @@ Windows apps, paired editor files and Explorer folders load independently. Refre
 
 The capture UI test simulates a five-second Explorer delay, checks that apps remain selectable, adds a folder with a mocked native picker and confirms duplicate imports leave a second workspace untouched.
 
-## 2. Restore checks and retry • partially implemented
+## 2. Restore checks and retry • implemented
 
 Preview uses the AVL lookup and reports Ready, Missing or Unverified in heap order. Users can skip missing items, stop pending launches and retry failures without reopening successful items. Recovery uses the original timestamp and offline mode.
 
-Next, add **Locate replacement** for missing items. Keep changes in the working copy until the user saves a new snapshot. Offer a confirmed jump to the latest version when a requested timestamp is unavailable.
+**Locate replacement** repairs missing paths in the working copy with undo and redo. **Open working copy** launches just the replacement. The old snapshot remains unchanged. If a requested timestamp is unavailable, the dashboard asks before switching to a specific newer version.
+
+Run `python tests/verify_relink.py` and `python tests/verify_relink_ui.py` to check the repair flow, including rollback, history preservation and confirmation when another save arrives.
 
 ## 3. Explain each save and each priority
 

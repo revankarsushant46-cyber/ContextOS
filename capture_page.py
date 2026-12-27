@@ -5,6 +5,7 @@ import http.client
 from ipaddress import ip_address
 from pathlib import Path
 import socket
+import time
 import sys
 from urllib.parse import urlsplit
 
@@ -12,6 +13,11 @@ ROOT = Path(__file__).resolve().parent
 
 
 def public_html(url):
+    data, _, charset = fetch_public(url, {"text/html"}, 5 * 1024 * 1024, 10)
+    return data.decode(charset or "utf-8", "replace")
+
+
+def fetch_public(url, types, limit, timeout):
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.port not in (None, 443) or parts.username is not None:
         raise ValueError("Use a public HTTPS page.")
@@ -20,17 +26,17 @@ def public_html(url):
     if not addresses or any(not ip_address(addr).is_global or ip_address(addr).is_multicast for addr in addresses):
         raise ValueError("Only public addresses are supported.")
     # Connect to the checked address. Keep TLS certificate and SNI checks on the original host.
-    connection = http.client.HTTPSConnection(host, timeout=10)
+    connection = http.client.HTTPSConnection(host, timeout=timeout)
     connection._create_connection = lambda _, *a, **kw: socket.create_connection((addresses[0], 443), *a, **kw)
     try:
-        connection.request("GET", parts.path or "/", headers={"Accept": "text/html", "User-Agent": "ContextOS/2"})
+        connection.request("GET", parts.path or "/", headers={"Accept": ", ".join(sorted(types)), "User-Agent": "ContextOS/2"})
         response = connection.getresponse()
-        if response.status != 200 or response.headers.get_content_type() != "text/html":
+        if response.status != 200 or response.headers.get_content_type() not in types:
             raise ValueError("Use a direct link to a public HTML page.")
-        data = response.read(5 * 1024 * 1024 + 1)
-        if len(data) > 5 * 1024 * 1024:
+        data = response.read(limit + 1)
+        if len(data) > limit:
             raise ValueError("Page too large.")
-        return data.decode(response.headers.get_content_charset() or "utf-8", "replace")
+        return data, response.headers.get_content_type(), response.headers.get_content_charset()
     finally:
         connection.close()
 
@@ -88,10 +94,57 @@ class Reader(HTMLParser):
                 "</header><main>" + paragraphs + "</main>")
 
 
+def layout_pdf(page, url, raw, dest, local):
+    """Print an inert page with tightly bounded same-host image and stylesheet requests."""
+    context = page.context
+    context.unroute("**/*")
+    page.set_default_timeout(11000)
+    origin = urlsplit(url)
+    start = time.monotonic()
+    remaining, budget = 12, 12 * 1024 * 1024
+    csp = ("default-src 'none'; style-src 'unsafe-inline' https:; img-src data: https:; "
+           "base-uri 'none'; form-action 'none'; frame-src 'none'")
+
+    def handle(route):
+        nonlocal remaining, budget
+        req = route.request
+        parts = urlsplit(req.url)
+        types = {"image": {"image/jpeg", "image/png", "image/webp", "image/gif"},
+                 "stylesheet": {"text/css"}}
+        if (not local and remaining > 0 and budget > 0 and time.monotonic() - start < 8
+                and req.method == "GET" and req.resource_type in types and not parts.query
+                and not parts.fragment and parts.netloc == origin.netloc and parts.scheme == "https"
+                and parts.path.lower().endswith((".css", ".jpg", ".jpeg", ".png", ".gif", ".webp"))):
+            remaining -= 1
+            try:
+                body, mime, _ = fetch_public(req.url, types[req.resource_type], min(budget, 3 * 1024 * 1024), 2)
+                budget -= len(body)
+                route.fulfill(body=body, content_type=mime)
+                return
+            except (ValueError, OSError, http.client.HTTPException):
+                pass
+        route.abort()
+
+    context.route("**/*", handle)
+    try:
+        prefix = (f'<base href="{escape(url, quote=True)}">'
+                  f'<meta http-equiv="Content-Security-Policy" content="{escape(csp, quote=True)}">')
+        prefix += "<style>form,input,select,textarea,iframe,video,object{display:none!important}</style>"
+        page.set_content(prefix + raw, wait_until="domcontentloaded")
+        page.wait_for_load_state("load", timeout=10000)
+        if page.locator("body").bounding_box()["height"] > 28000:
+            return
+        page.emulate_media(media="screen")
+        page.pdf(path=dest / "layout.pdf", format="A4", print_background=True)
+    finally:
+        context.unroute("**/*")
+
+
 def render(url, demo, dest):
     sys.path.insert(0, str(ROOT / ".capture"))
     from playwright.sync_api import sync_playwright
-    html = demo or Reader().article(public_html(url), url)
+    raw = demo or public_html(url)
+    html = demo or Reader().article(raw, url)
     with sync_playwright() as engine:
         browser = None
         for channel in ("chrome", "msedge", None):
@@ -121,6 +174,11 @@ def render(url, demo, dest):
                 page.screenshot(path=dest / "page.png", full_page=True, animations="disabled")
             except Exception:
                 (dest / "page.png").unlink(missing_ok=True)
+            if "--layout" in sys.argv:
+                try:
+                    layout_pdf(page, url, raw, dest, bool(demo))
+                except Exception:
+                    (dest / "layout.pdf").unlink(missing_ok=True)
         finally:
             browser.close()
     return 0

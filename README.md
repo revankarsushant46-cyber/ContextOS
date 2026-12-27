@@ -36,7 +36,36 @@ Browser dashboard ─── loopback HTTP ─── Python helper
                               Optional deduplicated local vault
 ```
 
-**Privacy boundary:** the workspace and selected copies remain on this computer, unencrypted in local storage. Optional ranking sends only resource types and numeric priority/activity features, not document contents or browsing history. It is not a general backup of unsaved application state.
+**Privacy boundary:** the desktop saves data locally. Vault copy encryption is opt-in. Optional ranking sends only resource types and numeric priority/activity features, not document contents or browsing history. It is not a general backup of unsaved application state.
+
+## Development branch features
+
+The published beta ZIPs predate the automatic file backups, crash recovery, repair and offline Teleport changes. For those features run this checkout from source. Use **Timeline → Offline → Teleport offline** to load an archived snapshot into the working copy and reopen its saved copies in priority order. Live URLs without archives are skipped. Unarchived desktop resources still need their original paths. External applications can use their own network connections.
+
+## Project recovery and transfer
+
+Use the source checkout for these features. To install the optional encryption dependency into the project directory, run the following from the repository root and restart the helper. On macOS use `python3`.
+
+```shell
+python -m pip install --only-binary=:all: --target .vault-deps "cryptography>=48,<52"
+```
+
+1. Add a VS Code project or a Finder/File Explorer folder. Under **Save snapshot → Project folder**, select one folder. Only explicitly selected manual snapshots include a folder tree. Automatic backups still watch selected individual files.
+2. Save twice, changing a file between saves. ContextOS scans each tree and stores distinct file contents by SHA-256. Identical files share storage across snapshots. This is file-level deduplication. A changed file gets a whole new copy.
+3. Choose **Offline recovery → Versions**, select a relative file path and save an older version. **Save copy** on the folder restores the entire saved tree into a new directory. **Teleport offline** can also open a terminal and editor tabs at their recovered paths. Explicitly archived individual files get their own independent copies.
+4. Choose **Protect vault** in the sidebar to encrypt existing and future stored blobs with a passphrase. Keep an independent backup and store the passphrase safely. There is no reset. Encryption is optional and applies across all workspaces. Restarting locks the vault. Unlock it to resume automatic file copies. The implementation uses Fernet and a password-derived key. Metadata including names, paths and content hashes, temporary staging files, originals and restored copies remain outside vault encryption. Conversion needs free disk space. It does not securely erase old disk blocks.
+5. Choose **Offline recovery → Export offline copies**. Use a separate transfer passphrase. Move the resulting .ctxpack file to a trusted second device. In **New workspace → Import offline copies**, pick the file, enter a new name and supply the passphrase. Import creates a separate workspace, saves the archive and writes readable copies under Recovered. No apps launch on import. Review files before trusting a project in your editor.
+6. For cursor restoration, install the updated **ContextOS Capture 1.1.0** VSIX and pair the local VS Code extension. Save individual editor tabs while visible. ContextOS can restore their last reported line and column. On Mac the standard VS Code app path is required for cursor positioning. Window geometry, hidden cursors, unsaved edits and running processes are outside the capture.
+
+**Limits.** One folder per manual save, up to 3,000 entries, 256 MiB total and 64 MiB per file. Folder recovery keeps file contents and empty directories. It skips links, Git history, common credential names, virtual environments and node_modules. Permissions, ownership and timestamps are not preserved. Exclusions cannot identify every secret embedded in a file. Review the project before archiving it. Transfer contains the selected snapshot’s primary copies, including webpage reader PDFs, resource names, priorities and relative editor or terminal links. It excludes other snapshots, live URLs as launch targets, application executables as launch targets, activity, pairing and account settings. Files themselves may contain private data or URLs. Use at most 256 MiB of archived content per transfer.
+
+**Optional webpage layout.** When saving a public page, tick **Also save a layout PDF**. The worker attempts a separate static print with up to 12 same-host stylesheets or images, 3 MiB each and 12 MiB total. No signed-in session or site JavaScript runs. Styles, interactive elements and dynamic data may be missing. The reader formats stay available when layout capture fails.
+
+## Optional PostgreSQL service
+
+The [catalog setup and deployment guide](service/README.md) describes the local development database, tenant-scoped API and GitHub delivery pipeline. The desktop helper keeps its local files and works without PostgreSQL. Sending a snapshot summary requires an explicit command. File contents, private paths, tab URLs, pairing keys and NVIDIA credentials are excluded.
+
+NVIDIA environment keys are consumed at startup so restored programs do not inherit them from ContextOS. Windows users can remove a saved credential in **Smart saves**. Removing a credential does not revoke it at the provider. Use the provider dashboard to revoke a compromised key.
 
 ## Download and run
 
@@ -75,24 +104,43 @@ VS Code must be installed to launch editor resources. PDFs use your Windows defa
 
 1. While online, run **Install Web Capture.cmd** once on a PC with Chrome or Edge. This installs Playwright into the project's `.capture` folder using pip. Skip this step for file-only recovery.
 2. Start the helper and open **Vigilant**. For a real external page, add a **Browser tab** named Example with `https://example.com/`. For a local demonstration, choose the bundled Vigilant dashboard instead.
-3. Use **Save snapshot → Keep offline**. Check **Vigilant research notes**, select one public page, name the snapshot and save. Wait for **2/2 offline**. If fewer copies were saved, open **Offline recovery** to see why. Earlier versions and automatic saves contain references only.
+3. Use **Save snapshot → Keep offline**. Check **Vigilant research notes**, select one public page, name the snapshot and save. Wait for **2/2 offline**. If fewer copies were saved, open **Offline recovery** to see why. Automatic snapshots include only the files you explicitly select in Smart saves. Webpage copies require a manual save.
 4. Save the same PDF again. Check **Local vault** to see bytes saved by deduplication. To test recovery after a deletion, use a disposable copy of a document, add it to the workspace and archive it before removing that copy.
 5. Stop and restart the helper with Wi-Fi off. Select the earlier snapshot, then **Offline recovery → Recover offline**. For an older version, use **Timeline → Offline**. The helper verifies each copy, writes a separate file under `local-data\Recovered` and requests a launch in priority order. The original remains untouched. It skips unarchived websites and tries other local resources at their original paths. Desktop apps can still have their own network requirements.
 6. Use **Recovered files** to open the output folder. **Save copy**, **PDF**, **Text** and **Image** export individual files without launching them. Normal **Restore**, **Inspect** and **Teleport** still use original locations and can access the internet.
 
+### Resume after restart in the local build
+
+Start the helper from the same folder. The dashboard remembers your workspace, open view, selected snapshot and Time Machine comparison. After an unexpected helper exit, **Review session** lists the saved working copy or the remaining items from an interrupted restore. Confirm to open them or choose **Dismiss**. The last launch may already have succeeded, so check that item manually. An interrupted offline restore stays offline.
+
+Session information is kept beside the workspace file in `local-data`. Press Control+C for a clean stop. Closing the terminal directly can trigger the recovery prompt. Browser-only crashes do not mark the helper as interrupted. Only persisted workspace changes and completed backups survive. Unsaved editor buffers, running processes and queued saves cannot be reconstructed.
+
+### Automatic file backups in the local build
+
+Open **Smart saves → Save snapshots automatically**, select files under **Back up files offline**, choose the threshold and save settings. Leave the helper running. It samples file metadata every five seconds and queues a snapshot after the threshold. Rapid changes can share one version. A path change requires selecting the new path. Turning automatic saves off clears file selections. Existing archived versions remain available. Check the offline count after each save for missing files or quota errors.
+
 ### What gets archived
 
-- Each manual save accepts up to 20 supported files, 64 MiB each, plus one webpage. A project folder, running program or unsaved buffer has no content backup. The queue records selected paths on submission and copies disk contents when the worker processes the request.
+- Each manual save accepts up to 20 supported files, 64 MiB each, plus a project folder and a public webpage. The queue records selected paths on submission and copies disk contents when the worker processes the request.
 - Select a PDF, Word document or individual VS Code file. Supported extensions include PDF, DOC, DOCX, TXT, MD, PY, JS, TS, HTML, CSS, JAVA, C, CPP, H, CSV, JSON, IPYNB and XLSX. When both versions contain copies, Time Machine flags changed bytes.
-- Web capture fetches one direct public HTTPS HTML response while online. It uses a fresh offline browser to print extracted text to a PDF and make a reader screenshot. The capture excludes site scripts, forms, external images and sign-in sessions. Redirects, private addresses, sensitive paths, query strings and fragments are unsupported. A JavaScript-heavy site may give little useful text. Check the saved result before relying on it.
-- Content is stored unencrypted on this PC. Only select files and public pages you intend to preserve. File contents stay out of ranking requests. Keep a separate backup for disk failure. When moving the vault, keep `local-data\workspaces.json` and `local-data\workspaces-vault` together while the helper is stopped.
+- Web capture fetches one direct public HTTPS HTML response while online. It uses a fresh offline browser to print extracted text to a PDF and make a reader screenshot. The default reader excludes scripts, forms, external images and sign-in sessions. Redirects, private addresses, sensitive paths, query strings and fragments are unsupported. A JavaScript-heavy site may give little useful text. Check the saved result before relying on it.
+- Copies stay unencrypted until you enable vault protection. Only select files and public pages you intend to preserve. File contents stay out of ranking requests. Keep a separate backup for disk failure. When moving the vault, keep `local-data\workspaces.json` and `local-data\workspaces-vault` together while the helper is stopped.
 - The vault defaults to 1 GiB across all workspaces. **Manage storage** changes that limit. The least recently accessed unpinned screenshot is removed first when space runs low. **Pin previews** protects a snapshot's remaining screenshots. Other copies remain protected. If the vault fills up, the snapshot can still save its references with a warning. Temporary staging files, exported copies, metadata and the Playwright installation are outside the quota.
 
 ## Check and control a restore
 
 **Preview** checks local files, folders and selected document viewers without launching anything. **Ready** means the local path exists. **Missing** marks unavailable targets. **Unverified** includes websites and registered apps. Preview does not contact websites or verify that an app will launch.
 
-When something is missing, **Restore except missing** runs the other items from that preview, including unverified links. Use **Offline recovery** for saved copies and to skip live web pages. A successful launch request means Windows accepted the request.
+### Repair a moved resource
+
+1. Select the original snapshot, click **Preview** and wait for the checks to finish.
+2. On a missing item, click **Locate replacement**. Browse for the moved file, folder or app, or paste its full path. For a missing document viewer you can keep the same file and switch to the system default.
+3. Choose **Update working copy**. If you previously removed the resource, **Add to working copy** brings it back. Use **Open working copy** on that row to launch just the replacement. Undo and redo work like other workspace edits.
+4. Save a new snapshot to restore from the new location. The old preview still reports the old path as missing. Existing snapshots and offline copies stay intact.
+
+If the helper can no longer find a timestamp when you preview, restore, load or teleport, the dashboard offers the latest version in that workspace. Check the displayed name and time before confirming. Closing the dialog cancels the switch.
+
+When something is missing, **Restore except missing** runs the other items from that preview, including unverified links. Use **Offline recovery** for saved copies and to skip live web pages. A successful launch request means the operating system accepted the request.
 
 - **Stop pending** leaves open applications alone. An in-progress launch can finish.
 - **Retry failed only** retries failed requests from that run. After stopping, **Retry failed and pending** includes items the heap has yet to pop.
@@ -117,7 +165,7 @@ Use **Find a resource** to filter the working copy by name, location, or type. I
 
 1. For Chromium browsers such as Chrome, Edge, or Brave, open the browser’s extensions page. Turn on Developer mode, choose **Load unpacked**, and select this app’s `tab-capture` folder. Reload the extension if you already installed it. In Firefox, `about:debugging` → **This Firefox** → **Load Temporary Add-on** accepts `ContextOS Firefox Capture.zip`. Firefox’s temporary add-on must be loaded again after restarting Firefox. [Firefox temporary installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 2. In **Smart saves**, choose **Get capture pairing key**. Paste it into the extension in each browser profile you want to include, enable **Share eligible open tabs**, and click **Refresh tab list**. In ContextOS, **Import tabs** groups entries by browser profile and window. Review and select the tabs to add. The extension excludes private windows, strips URL queries and fragments, and skips common sensitive routes. Page titles, cookies, form contents, and browsing history are excluded. Unselected tab lists stay in the helper’s memory and expire when a source stops reporting for about 95 seconds. Browser tab data stays local, and smart scoring sends only numeric usage signals and resource types to the chosen provider.
-3. In VS Code, run **Extensions: Install from VSIX** and select `ContextOS Capture.vsix`. Run **ContextOS: Pair VS Code** and paste the local capture pairing key. In ContextOS, **Open windows** groups tabs by paired VS Code window and editor group. Choose only the file tabs you want to save and track. The extension shares local file paths, with no file contents. [VS Code installation from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
+3. In VS Code, run **Extensions: Install from VSIX** and select `ContextOS Capture.vsix`. Run **ContextOS: Pair VS Code** and paste the local capture pairing key. In ContextOS, **Open windows** groups tabs by paired VS Code window and editor group. Choose only the file tabs you want to save and track. The extension shares local file paths and visible cursor positions. It omits file contents. [VS Code installation from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 4. **Open windows** also lists Windows apps and File Explorer folders exposed by Windows Shell. Pick the specific folders to save. Explorer tracking uses the active window title and can only distinguish unambiguous folder matches. Some native apps and Explorer versions expose only the active tab. [Windows ShellWindows](https://learn.microsoft.com/en-us/windows/win32/shell/shellwindows)
 
 **Open windows** shows apps, paired VS Code tabs and Explorer folders as each scan finishes. Select items right away. Each source has its own refresh button. Other sources keep their selections. **Choose folder** opens a native folder picker when Windows cannot list tabs. App imports use one entry per launch target and keep window captions out of the saved name. Open an app on the same Windows desktop where you started the helper and click **Refresh**. If you started the helper from a background task or remote development environment, stop it and start the launcher on your desktop. For File Explorer, open a regular local folder. For VS Code file tabs, pair the extension and open a local file. Available sources can still be used when another scan reports an error.

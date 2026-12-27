@@ -295,6 +295,28 @@ button:focus-visible .icon[data-icon="close"]:not(:hover) { rotate: none; }
 .step strong { display: block; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 .step small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }
 .step .failed { color: var(--danger); }
+.step .button.repair-link {
+  margin-top: 7px;
+  padding: 5px 8px;
+  min-height: 30px;
+  max-width: 100%;
+  font-size: 12px;
+  white-space: normal;
+  background: var(--inset);
+  border: 1px solid var(--line);
+}
+.step .button.repair-link:hover { background: var(--pale); color: var(--forest); }
+.repair-original { display: grid; gap: 5px; background: var(--inset); padding: 12px; border-radius: 10px; overflow-wrap: anywhere; }
+.repair-original small { color: var(--muted); line-height: 1.5; }
+.session-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 14px 16px; margin: 12px 0 20px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+.session-banner > div:first-child { flex: 1 1 290px; overflow-wrap: anywhere; }
+.session-banner p { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+.session-items { max-height: 38vh; overflow: auto; }
+.session-items .type-icon { width: 24px; height: 24px; }
 
 .comparison { padding-bottom: 3px; }
 .history-panel { --history-pad: clamp(14px, 2vw, 23px); border-radius: 13px; }
@@ -655,7 +677,9 @@ dialog[data-mode="vault"] .form-body, .form-body:has(.vault-choice) { grid-templ
 .vault-list li { display: grid; gap: 10px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 10px 4px; font-size: 13px; }
 .vault-list li + li { border-top: 1px solid var(--line); }
 dialog[data-mode="vault"] .vault-issue, .vault-choice .vault-issue { color: var(--danger); }
-.vault-formats { gap: 4px; justify-content: flex-start; }
+.vault-formats { gap: 4px; justify-content: flex-start; flex-wrap: wrap; max-width: 235px; }
+#version-result { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
+.sidebar-tail .button { white-space: normal; }
 .vault-formats .button { background: var(--inset); min-height: 30px; padding: 4px 9px; }
 .vault-meter, #vault-feedback { background: var(--inset); padding: 14px; border-radius: 11px; font-size: 13px; overflow-wrap: anywhere; }
 .vault-meter progress { width: 100%; margin: 0; accent-color: var(--muted); }

@@ -1,6 +1,42 @@
+<div align="center">
+
+<img src="web/favicon.svg" alt="ContextOS" width="72" />
+
 # ContextOS
 
+**Capture your workspace. Return to where you left off.**
+
+A local, data-structure-driven workspace snapshot and restore assistant.
+
+`Python 3.11+` · `JavaScript` · `Windows / macOS beta` · `Local-first`
+
+[Download](#download-and-run) · [Offline recovery](#offline-recovery-demo) · [Restore controls](#check-and-control-a-restore) · [Data structures](#data-structures) · [Tests](#run-the-checks-on-windows)
+
+</div>
+
+---
+
 ContextOS saves a project’s folders, browser tabs, documents and terminal working directories in a timestamped snapshot. Time Machine compares snapshots. The local helper reopens resources in priority order.
+
+## Workspace at a glance
+
+- **Capture:** Save selected project resources, optionally import eligible browser tabs or editor file paths, and use activity signals for suggested restore priorities.
+- **Time Machine:** Compare snapshots to see added, removed or changed resources, including archived content changes.
+- **Restore:** Preview resources, then open them in heap order; retry failed work without reopening already successful entries.
+- **Offline vault:** Preserve selected files and public-page text copies with deduplication, size limits and recovery to a separate path.
+- **Restore lab:** Step through AVL timestamp lookup, heap ordering and the data structures behind the workspace model.
+
+```text
+Browser dashboard ─── loopback HTTP ─── Python helper
+      │                                     │
+ Workspace working copy              Snapshot queue + AVL index
+      │                                     │
+ Diff / restore preview              Priority heap → OS launch
+                                            │
+                              Optional deduplicated local vault
+```
+
+**Privacy boundary:** the workspace and selected copies remain on this computer, unencrypted in local storage. Optional ranking sends only resource types and numeric priority/activity features, not document contents or browsing history. It is not a general backup of unsaved application state.
 
 ## Download and run
 

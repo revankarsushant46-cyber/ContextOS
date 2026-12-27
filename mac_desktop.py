@@ -33,6 +33,15 @@ def launch(kind, path, viewer=None):
         raise OSError("macOS could not open the item. Check the app and path.") from error
 
 
+def goto_file(path, cursor):
+    command = Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
+    if not command.is_file():
+        return launch("editor-file", path)
+    if not path.is_file():
+        raise OSError("Missing editor file")
+    subprocess.Popen([str(command), "--reuse-window", "--goto", f"{path}:{cursor[0]}:{cursor[1]}"])
+
+
 def pick(route):
     expression = {
         "pick-application": 'choose application with prompt "Choose an app for ContextOS" as alias',

@@ -15,32 +15,38 @@ function archiveChoices(project) {
   if (demoMode) return '';
   const list = resources(project);
   const files = archiveFiles(list);
+  const folders = list.filter(r => ['editor', 'explorer'].includes(r.kind));
   const pages = list.filter(r => r.kind === 'tab');
   const pageOption = r => {
     const allowed = /^https:\/\/[^?#]+$/.test(r.target) || r.target.startsWith(location.origin + '/demo/');
     return `<option value="${r.id}" ${disabled(!allowed)}>${escapeHtml(r.name)}${allowed ? '' : ' · unavailable'}</option>`;
   };
   return `<section class="vault-choice"><h3>${icon('lock','small')} Keep offline <small>Optional</small></h3>
+    ${state.protection?.locked ? '<p class="vault-issue">Vault locked. Unlock in the sidebar before choosing offline copies.</p>' : ''}
     <p>Save up to 20 files (64 MiB each) and one public page on this device.</p>
     ${files.length ? `<div class="vault-files">${files.map(r => `<label class="check-field">
       <input type="checkbox" name="offline-file" value="${r.id}"><span><strong>${escapeHtml(r.name)}</strong>
       <small title="${escapeHtml(r.target)}">${escapeHtml(r.target.split(/[\\/]/).slice(-2).join(' / '))}</small></span></label>`).join('')}</div>` : '<p>Add a document or supported VS Code file to keep a copy.</p>'}
+    ${folders.length ? `<label class="field">Project folder<select name="folder"><option value="">No folder copy</option>${folders.map(r =>
+      `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('')}</select>
+      <small>Up to 256 MiB and 3,000 entries. Common credentials, links, .git and dependency folders are skipped. Review private files before saving.</small></label>` : ''}
     ${pages.length ? `<label class="field">Public page<select name="offline-page"><option value="">No webpage copy</option>
       ${pages.map(pageOption).join('')}</select>
       <small>Save a reader PDF, text and image. Signed-in content and external media are excluded.</small>
       ${state.captureInstalled === false ? state.mac ? '<small class="vault-issue">Use the Mac ZIP with Chrome or Edge to save webpages.</small>' : '<small class="vault-issue">Run Install Web Capture.cmd in this folder once for webpage copies, then refresh.</small>' : ''}</label>
-      <small id="capture-target"></small>` : ''}
+      <small id="capture-target"></small>
+      <label class="check-field"><input type="checkbox" name="layout"><span>Also save a layout PDF<small>Requests up to 12 same-site images and stylesheets. Scripts and signed-in sessions stay off.</small></span></label>` : ''}
     </section>`;
 }
 
 function vaultRow(row) {
   const available = row.roles.includes('copy');
-  const formats = { copy: row.kind === 'tab' ? 'PDF' : 'Save copy', text: 'Text', preview: 'Image' };
+  const formats = { copy: row.kind === 'tab' ? 'PDF' : 'Save copy', text: 'Text', preview: 'Image', layout: 'Layout PDF' };
   return `<li>${typeIcon(row.kind)}<div><strong>${escapeHtml(row.name)}</strong>
     <small class="${row.issue || row.label === 'Missing original' ? 'vault-issue' : available ? 'vault-good' : ''}">
       ${escapeHtml(row.label)}${available ? ' · ' + vaultBytes(row.size) : ''}${row.issue ? ' · ' + escapeHtml(row.issue) : ''}</small>
-      ${row.warning ? '<small>Some extra formats could not be stored.</small>' : ''}</div>
-    <div class="vault-formats">${row.roles.map(role => action('vault-copy', formats[role], '', 'flat',
+      ${row.warning ? '<small>' + escapeHtml(row.warning) + '</small>' : ''}</div>
+    <div class="vault-formats">${available ? action('vault-history', 'Versions', 'clock', 'flat', `data-id="${row.id}"`) : ''}${row.roles.map(role => action('vault-copy', formats[role], '', 'flat',
       `data-role="${role}" data-id="${row.id}" aria-label="Save ${role} for ${escapeHtml(row.name)}"`)).join('')}</div></li>`;
 }
 
@@ -69,6 +75,8 @@ async function showVault(project) {
     <p>Recover saved versions to a new folder and open them in priority order. Other local items use their original paths. Websites without copies are skipped.</p>
     <p>Teleport offline also replaces the working copy with this snapshot. Undo restores the previous list.</p>
     <ol class="vault-list">${data.rows.map(vaultRow).join('')}</ol><p id="vault-feedback" role="status" hidden></p>
+    <div class="button-group">${state.protection?.locked ? action('vault-unlock', 'Unlock vault', 'lock') :
+      snapshot.offline ? action('vault-transfer', 'Export offline copies', 'folder', 'flat') : ''}</div>
     <div id="vault-stats">${vaultSummary(data)}</div>`,
     action('vault-folder','Recovered files','folder') +
     action('vault-teleport','Teleport offline','zap','',disabled(anyRestoreRunning())) +
@@ -93,6 +101,9 @@ async function showVault(project) {
       feedback.hidden = true;
     }
     try {
+      if (name === 'vault-history') return await showVersions(project, id, data.rows.find(row => row.id === id).name);
+      if (name === 'vault-transfer') return transferDialog(project, at);
+      if (name === 'vault-unlock') return showProtection(project);
       if (button === pin) {
         data = await api(name, { ...request, pinned: !data.pinned });
         updatePin();
@@ -136,4 +147,111 @@ async function showVault(project) {
     feedback.hidden = false;
     feedback.scrollIntoView({ block: 'nearest' });
   });
+}
+
+function protectionLabel() {
+  if (!state.protection?.encrypted) return 'Protect vault';
+  return state.protection.locked ? 'Unlock vault' : 'Lock vault';
+}
+
+function showProtection(item) {
+  const status = state.protection || {};
+  const mode = !status.encrypted ? 'enable' : status.locked ? 'unlock' : 'lock';
+  const password = mode !== 'lock';
+  const caution = mode === 'enable'
+    ? 'Encrypt all existing and future vault copies on this device. Keep a separate backup. A lost passphrase cannot be reset.'
+    : mode === 'unlock' ? 'Unlock this vault for the current helper session.' : 'This pauses automatic file backups until you unlock the vault.';
+  delete dialog.dataset.mode;
+  const form = openDialog(protectionLabel(), `<p>${caution}</p>
+    <small>Workspace metadata, temporary files and recovered exports remain readable. Encryption needs some extra disk space.</small>
+    ${status.installed ? password ? passwordFields(mode === 'enable') : '' : '<p>Install the optional encryption dependency from the README, then restart ContextOS.</p>'}`,
+    status.installed ? formButtons(mode === 'enable' ? 'Encrypt vault' : protectionLabel()) : '');
+  if (status.installed) submitForm(form, async fields => {
+    checkPassword(fields);
+    setState(await api('vault-protect', { workspace: item.id, mode, password: fields.password }));
+    render();
+    toast(mode === 'lock' ? 'Vault locked.' : 'Encrypted vault unlocked.');
+  });
+}
+
+function passwordFields(confirm) {
+  return `<label class="field">Passphrase<input name="password" type="password" autocomplete="${confirm ? 'new-password' : 'current-password'}" required minlength="12" maxlength="256"><small>At least 12 characters</small></label>
+    ${confirm ? '<label class="field">Confirm passphrase<input name="confirm" type="password" required autocomplete="new-password"></label>' : ''}`;
+}
+
+function checkPassword(fields) {
+  if ('confirm' in fields && fields.password !== fields.confirm) throw new Error('The passphrases do not match.');
+}
+
+function transferDialog(item, at) {
+  delete dialog.dataset.mode;
+  const exporting = Boolean(at);
+  if (!state.protection?.installed) return showProtection(item);
+  const form = openDialog(exporting ? 'Export offline copies' : 'Import offline copies',
+    (exporting ? `<p>This encrypted .ctxpack contains archived primary copies, folder contents, resource names and priorities. Review selected folders for secrets before sharing. Linked editor tabs and terminal folders inside the project travel with it. Account settings and app launch commands are excluded.</p>
+      <small>Use a separate transfer passphrase. Maximum 256 MiB.</small>`
+      : `<p>Import only a trusted transfer. Copies are extracted into Recovered and a separate workspace. Nothing opens automatically.</p>
+        <label class="field">New workspace name<input name="name" maxlength="60" required></label>
+        <label class="field">Transfer file<input name="target" required placeholder="Path to a .ctxpack file"></label>
+        <div class="button-group">${action('pick-pack', 'Choose file', 'folder')}</div>`) +
+      passwordFields(exporting), formButtons(exporting ? 'Create encrypted copy' : 'Import workspace'));
+  form.querySelector('[data-action="pick-pack"]')?.addEventListener('click', async () => {
+    try {
+      const result = await api('pick-editor-file', { workspace: item.id });
+      if (form.isConnected && result.selected) form.elements.target.value = result.target;
+    } catch (error) { toast(error.message, true); }
+  });
+  submitForm(form, async fields => {
+    checkPassword(fields);
+    const result = await api(exporting ? 'vault-export' : 'vault-import',
+      { workspace: item.id, at, password: fields.password, name: fields.name, target: fields.target });
+    if (exporting) {
+      openDialog('Transfer ready', `<p>${count(result.count, 'copy', 'copies')} saved. Send the passphrase separately.</p>
+        <div class="repair-original"><small>${escapeHtml(result.path)}</small></div>`, action('reveal-pack', 'Recovered files', 'folder'));
+      dialog.querySelector('[data-action="reveal-pack"]').onclick = () => api('vault-folder', { workspace: item.id }).catch(err => toast(err.message, true));
+    } else {
+      setState(result.state);
+      setWorkspace(result.id);
+      state.tab = 'workspace';
+      render();
+      toast('Imported offline copies into a new workspace.');
+    }
+  });
+}
+
+async function showVersions(item, id, name) {
+  const request = {workspace: item.id, id};
+  const data = await api('vault-history', request);
+  const form = openDialog('Version history', `<div class="repair-original"><strong>${escapeHtml(name)}</strong>
+    <small>Newest first. Save a separate copy without changing the original.</small></div>
+    ${data.members.length ? `<label class="field">File inside project<select name="member"><option value="">Entire folder</option>${data.members.map(m =>
+      `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}</select></label>` : ''}
+    <ol class="vault-list" id="versions"></ol><p id="version-result" role="status"></p>`,
+    action('back-to-vault', 'Offline recovery', 'lock'));
+  const list = form.querySelector('#versions');
+  const note = form.querySelector('#version-result');
+  function draw(rows, member) {
+    list.innerHTML = rows.map((row, i) => `<li>${icon('clock', 'small')}<div><strong>${escapeHtml(row.name)}</strong>
+      <small>${localDate(row.at)} · ${vaultBytes(row.size)}${row.same ? ' · Same as above' : ''}</small></div>
+      ${action('version-save', 'Save copy', 'save', 'flat', `data-index="${i}"`)}</li>`).join('');
+    list.querySelectorAll('button').forEach(button => button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const result = await api('vault-copy', {...request, member, role:'copy', at:rows[button.dataset.index].at});
+        note.textContent = 'Saved a separate copy at ' + result.path;
+      } catch (err) { note.textContent = err.message; }
+      finally { button.disabled = false; }
+    });
+  }
+  draw(data.versions, '');
+  form.elements.member?.addEventListener('change', async event => {
+    const member = event.target.value;
+    list.replaceChildren();
+    note.textContent = '';
+    try {
+      const result = await api('vault-history', {...request, member});
+      if (form.elements.member.value === member) draw(result.versions, member);
+    } catch (err) { note.textContent = err.message; }
+  });
+  form.querySelector('[data-action="back-to-vault"]').onclick = () => showVault(item).catch(err => toast(err.message, true));
 }

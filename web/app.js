@@ -196,6 +196,7 @@ function setState(payload) {
       }
     }
   }
+  state.protection = payload.protection;
   state.captureInstalled = payload.capture_installed;
   state.projects = payload.projects;
   if (!workspace()) {
@@ -217,7 +218,7 @@ function sidebar() {
         <span class="workspace-icon">${escapeHtml(initials)}</span><span><strong>${escapeHtml(item.name)}</strong><small>${count(item.snapshots.length, 'snapshot')}</small></span>
       </button>`;
     }).join('')}</div>
-    <div class="sidebar-tail">${action('structures', 'Data structures', 'tree', 'flat')}</div>
+    <div class="sidebar-tail">${demoMode ? '' : action('protection', protectionLabel(), 'lock', 'flat')}${action('structures', 'Data structures', 'tree', 'flat')}</div>
   </aside>`;
 }
 
@@ -666,7 +667,8 @@ function submitForm(form, handler) {
 function showNewProject() {
   const form = openDialog('New workspace', `
     <label class="field">Name<input name="name" required maxlength="60" placeholder="e.g. Algorithms lab" autofocus></label>
-    <label class="field">Description <small>Optional</small><input name="description" maxlength="140"></label>`, formButtons('Create workspace'));
+    <label class="field">Description <small>Optional</small><input name="description" maxlength="140"></label>`, (demoMode ? '' : action('transfer-in', 'Import offline copies', 'folder', 'flat')) + formButtons('Create workspace'));
+  form.querySelector('[data-action="transfer-in"]')?.addEventListener('click', () => transferDialog(workspace()));
   submitForm(form, async fields => {
     const response = await api('new-project', fields);
     setState(response.state);
@@ -718,8 +720,9 @@ function showSave(item) {
   });
   submitForm(form, async fields => {
     const archive = new FormData(form).getAll('offline-file');
+    if (fields.folder) archive.push(fields.folder);
     if (fields['offline-page']) archive.push(fields['offline-page']);
-    const job = await api('save', { name: fields.name, smart: fields.smart === 'on', workspace: item.id, archive });
+    const job = await api('save', { name: fields.name, smart: fields.smart === 'on', workspace: item.id, archive, layout: fields.layout === 'on' });
     state.jobs.set(item.id, (state.jobs.get(item.id) || 0) + 1);
     render();
     watchSave(item, job.id);
@@ -813,7 +816,7 @@ function showSettings(item) {
     <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Save after workspace edits, file changes or tracked activity. Webpage copies require a manual save.</small></span></label>
     ${backupChoices.length ? `<section class="vault-choice" id="auto-files" ${prefs.auto ? '' : 'hidden'}>
       <h3>${icon('lock', 'small')} Back up files offline <small>Optional</small></h3>
-      <p>Choose up to 20 files, 64 MiB each. Copies stay unencrypted on this device. Keep the helper running to detect changes.</p>
+      <p>Choose up to 20 files, 64 MiB each. Copies stay on this device. Use vault protection to encrypt them. Keep the helper running to detect changes.</p>
       <div class="vault-files">${backupChoices.map(row => `<label class="check-field">
         <input type="checkbox" name="backup" value="${row.id}" ${prefs.backup_files?.[row.id] === row.target ? 'checked' : ''}>
         <span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.target)}</small></span></label>`).join('')}</div>
@@ -1359,6 +1362,7 @@ app.addEventListener('click', async event => {
         await showVault(item);
         break;
       case 'vault-folder': await api(name, {workspace: item.id}); break;
+      case 'protection': showProtection(item); break;
       case 'settings': showSettings(item); break;
       case 'capture-windows': await showCapturePicker(item, 'windows'); break;
       case 'inspect-resource': showPreview(item, resources(item), '', id); break;

@@ -15,7 +15,7 @@ ORIGIN = "http://127.0.0.1:8765"
 
 
 def save(app, project, ids):
-    job = app.dispatch("save", {"workspace": project["id"], "name": "Offline", "archive": ids})
+    job = app.dispatch("save", {"workspace": project["id"], "name": "Offline", "archive": ids, "layout": True})
     app.queue.join()
     result = app.jobs[job["id"]]
     assert result["status"] == "Saved", result
@@ -134,7 +134,7 @@ def check_browser(folder):
     app.dispatch("vault-pin", params | {"pinned": True})
     assert app.vault.stats()["cache"] == 0
     app = ContextOS(app.data_path, ORIGIN)
-    for role, marker in [("copy", b"%PDF"), ("text", b"Vigilant"), ("preview", b"\x89PNG")]:
+    for role, marker in [("copy", b"%PDF"), ("layout", b"%PDF"), ("text", b"Vigilant"), ("preview", b"\x89PNG")]:
         result = app.dispatch("vault-copy", params | {"id": tab["id"], "role": role})
         assert marker in Path(result["path"]).read_bytes()
     print("Offline web PDF, screenshot, text and pin persistence passed.")

@@ -2,7 +2,7 @@
   "name": "contextos-capture",
   "displayName": "ContextOS Capture",
   "publisher": "contextos-local",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Share open local file tabs and focused tab changes with your local ContextOS helper.",
   "engines": {"vscode": "^1.85.0"},
   "categories": ["Other"],

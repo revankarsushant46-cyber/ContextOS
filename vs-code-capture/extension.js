@@ -33,8 +33,11 @@ function activate(context) {
     pending = pending.then(async () => {
       const key = await context.secrets.get(keyName);
       if (!key) return false;
+      const positions = new Map(vscode.window.visibleTextEditors
+        .filter(editor => editor.document.uri.scheme === 'file')
+        .map(editor => [editor.document.uri.fsPath, [editor.selection.active.line + 1, editor.selection.active.character + 1]]));
       const tabs = vscode.window.tabGroups.all.flatMap((group, index) => group.tabs.map(tab => ({
-        target: savedPath(tab), group: index + 1,
+        target: savedPath(tab), group: index + 1, cursor: positions.get(savedPath(tab)),
       }))).filter(tab => tab.target && tab.target.length <= 500).slice(0, 90);
       const active = vscode.window.state.focused ? savedPath(vscode.window.tabGroups.activeTabGroup.activeTab) : '';
       return send(key, { client, label: label(), tabs, active });
@@ -44,7 +47,7 @@ function activate(context) {
 
   const pair = vscode.commands.registerCommand('contextos.pair', async () => {
     const key = await vscode.window.showInputBox({ title: 'Pair VS Code with ContextOS', password: true,
-      prompt: 'Paste the local pairing key from Smart saves. ContextOS sees local file paths and focus, without file contents.' });
+      prompt: 'Paste the local pairing key from Smart saves. ContextOS sees local file paths, focus and visible cursor positions, without file contents.' });
     if (!key?.trim()) return;
     if (!await send(key.trim(), { client, label: label() })) {
       vscode.window.showErrorMessage('ContextOS could not pair. Start the local helper and check the pairing key.');

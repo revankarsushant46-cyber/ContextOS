@@ -17,6 +17,14 @@ RUNTIMES = {
     "x86_64": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0",
 }
 WHEELS = {
+    "cryptography-48.0.1-cp311-abi3-macosx_10_9_universal2.whl":
+        "3e4a1a3232eef2e6c732827d5722db29a0cc8b27af2a4d865b094cf954be9ca1",
+    "cffi-2.1.1-cp313-cp313-macosx_10_15_x86_64.whl":
+        "9d2055050ea716bd38b7f7f1579c275386646b4894c155a3e2f3cd62ed41b7c6",
+    "cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl":
+        "19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971",
+    "pycparser-3.12-py3-none-any.whl":
+        "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
     "playwright-1.66.1-py3-none-macosx_11_0_arm64.whl":
         "b39d82771387f78de4e8af24663dfe2f521951c0438e2d99288e0a4d4c7585a3",
     "playwright-1.66.1-py3-none-macosx_10_13_x86_64.whl":
@@ -60,7 +68,7 @@ Keep offline, then save. Choose Offline recovery > Save copy to export
 the saved PDF, even without Wi-Fi. Chrome or Edge is optional for web
 capture. VS Code is optional for the editor demo.
 
-Keep app and runtime together. Your history and unencrypted offline copies
+Keep app and runtime together. Your history and offline copies
 stay in app/local-data. Keep that folder private. Share only the original ZIP.
 Read app/README.md for additional setup and privacy details.
 """
@@ -69,7 +77,7 @@ Read app/README.md for additional setup and privacy details.
 def build():
     tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"]).decode().split("\0")
     files = {p for p in tracked if p.startswith(("web/", "demo/", "tab-capture/", "vs-code-capture/"))}
-    files.update({"activity.py", "capture_page.py", "contextos.py", "desktop_capture.py", "mac_desktop.py",
+    files.update({"activity.py", "backups.py", "capture_page.py", "contextos.py", "desktop_capture.py", "mac_desktop.py",
                   "structures.py", "vault.py", "README.md", "ContextOS Capture.vsix", "ContextOS Firefox Capture.zip"})
     with tempfile.TemporaryDirectory(dir=DEST.parent) as tmp:
         output = Path(tmp) / DEST.name
@@ -104,7 +112,7 @@ def build():
             for filename in WHEELS:
                 # Keep the native Playwright driver in its matching interpreter's site directory.
                 cpu = next((c for c in RUNTIMES if filename.endswith(c + ".whl")), None)
-                prefix = f"runtime/{cpu}/lib/python3.13/site-packages/" if cpu else "app/.capture/"
+                prefix = f"runtime/{cpu}/lib/python3.13/site-packages/" if cpu else ("app/.capture/" if filename.startswith("greenlet-") else "app/.vault-deps/")
                 with wheel(filename) as whl:
                     for member in whl.infolist():
                         if not member.is_dir():

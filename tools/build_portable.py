@@ -62,7 +62,7 @@ window titles, keys and private tabs in screenshots.
 
 Privacy and setup
 No Python, API key, administrator setup or browser extension is needed for the demo.
-Use sample data first. Your local history, exports and unencrypted file copies
+Use sample data first. Your local history, exports and offline file copies
 live in app\local-data. Keep that folder private. Share only the untouched ZIP.
 The local vault does not protect against drive failure. Use a separate backup.
 This is an unsigned test build. Follow your device's security policies.
@@ -79,7 +79,7 @@ def build():
     version = f"python{sys.version_info.major}{sys.version_info.minor}"
     tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"]).decode().split("\0")
     files = {name for name in tracked if name.startswith(("web/", "demo/", "tab-capture/", "vs-code-capture/"))}
-    files.update({"activity.py", "capture_page.py", "contextos.py", "desktop_capture.py", "mac_desktop.py", "structures.py",
+    files.update({"activity.py", "backups.py", "capture_page.py", "contextos.py", "desktop_capture.py", "mac_desktop.py", "structures.py",
                   "vault.py", "web/vault.js", "README.md", "ContextOS Capture.vsix", "ContextOS Firefox Capture.zip"})
     with ZipFile(DEST.with_suffix(".tmp"), "w", ZIP_DEFLATED, compresslevel=5) as package:
         def write(path, name):
@@ -109,6 +109,14 @@ def build():
             for path in sorted((PYTHON / "tcl" / folder).rglob("*")):
                 if path.is_file() and "demos" not in path.parts:
                     write(path, "runtime/" + path.relative_to(PYTHON).as_posix())
+        deps = ROOT / ".vault-deps"
+        if not (deps / "cryptography").is_dir():
+            raise RuntimeError("Install the vault dependencies before packaging.")
+        for path in sorted(deps.rglob("*")):
+            rel = path.relative_to(deps)
+            if (path.is_file() and rel.parts[0].startswith(("cryptography", "cffi", "_cffi_backend", "pycparser"))
+                    and "__pycache__" not in rel.parts and path.suffix != ".pyc"):
+                write(path, "app/.vault-deps/" + rel.as_posix())
         for path in sorted(CAPTURE.rglob("*")):
             rel = path.relative_to(CAPTURE)
             if not path.is_file() or set(rel.parts) & {"tests", "__pycache__", "bin"}:

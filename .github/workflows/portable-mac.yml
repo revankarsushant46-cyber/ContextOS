@@ -54,6 +54,7 @@ jobs:
           "$node" --version
           cp -R ../../tests app/tests
           "$py" -EsB app/tests/verify_macos.py
+          "$py" -EsB app/tests/verify_projects.py
           "$py" -EsB app/tests/verify_vault.py --web
           "$py" -EsB app/contextos.py --port 18765 &
           pid=$!

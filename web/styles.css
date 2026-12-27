@@ -677,7 +677,9 @@ dialog[data-mode="vault"] .form-body, .form-body:has(.vault-choice) { grid-templ
 .vault-list li { display: grid; gap: 10px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 10px 4px; font-size: 13px; }
 .vault-list li + li { border-top: 1px solid var(--line); }
 dialog[data-mode="vault"] .vault-issue, .vault-choice .vault-issue { color: var(--danger); }
-.vault-formats { gap: 4px; justify-content: flex-start; }
+.vault-formats { gap: 4px; justify-content: flex-start; flex-wrap: wrap; max-width: 235px; }
+#version-result { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
+.sidebar-tail .button { white-space: normal; }
 .vault-formats .button { background: var(--inset); min-height: 30px; padding: 4px 9px; }
 .vault-meter, #vault-feedback { background: var(--inset); padding: 14px; border-radius: 11px; font-size: 13px; overflow-wrap: anywhere; }
 .vault-meter progress { width: 100%; margin: 0; accent-color: var(--muted); }

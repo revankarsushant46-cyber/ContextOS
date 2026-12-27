@@ -2,3 +2,16 @@ __pycache__/
 local-data/
 
 .capture/
+.env
+.env.*
+!.env.example
+*.dpapi
+*.pairing
+*.pem
+*.key
+*.pfx
+*.pgpass
+.venv/
+.dev-db/
+secrets/
+*.session.json

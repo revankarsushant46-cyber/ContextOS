@@ -36,6 +36,7 @@ def launch(kind, path, viewer=None):
 def pick(route):
     expression = {
         "pick-application": 'choose application with prompt "Choose an app for ContextOS" as alias',
+        "pick-editor-file": 'choose file with prompt "Choose a file for VS Code"',
         "pick-folder": 'choose folder with prompt "Choose a project folder"',
         "pick-document": 'choose file of type {"pdf", "doc", "docx"}',
     }[route]

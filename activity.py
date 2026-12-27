@@ -24,8 +24,19 @@ class NvidiaError(Exception):
     pass
 
 
+_helper_key = ""
+
+
+def isolate_provider_key():
+    """Consume the helper's environment key before any child processes start."""
+    global _helper_key
+    _helper_key = nvidia_key()
+    for name in ("NVIDIA_API_KEY", "CONTEXTOS_NVIDIA_API_KEY"):
+        os.environ.pop(name, None)
+
+
 def nvidia_key():
-    return (os.environ.get("CONTEXTOS_NVIDIA_API_KEY", "").strip()
+    return (_helper_key or os.environ.get("CONTEXTOS_NVIDIA_API_KEY", "").strip()
             or os.environ.get("NVIDIA_API_KEY", "").strip())
 
 
@@ -313,6 +324,8 @@ def nvidia_scores(model, metrics, access_key=None):
     key = nvidia_key() if access_key is None else access_key
     if not key:
         raise NvidiaError("Set CONTEXTOS_NVIDIA_API_KEY in PowerShell, then restart the helper from that window.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{16,512}", key):
+        raise NvidiaError("The NVIDIA key has an invalid format.")
     payload = {"model": model, "messages": [{"role": "user", "content": priority_prompt(metrics)}],
                "temperature": 0.1, "max_tokens": 768, "stream": False}
     if model == NVIDIA_DEFAULT_MODEL:
@@ -321,7 +334,7 @@ def nvidia_scores(model, metrics, access_key=None):
         "Content-Type": "application/json", "Accept": "application/json", "Authorization": f"Bearer {key}",
     })
     try:
-        with build_opener(NoRedirect()).open(request, timeout=15) as response:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=15) as response:
             data = json.loads(response.read(65536))
         content = data["choices"][0]["message"]["content"].strip()
         if content.startswith("```json") and content.endswith("```"):

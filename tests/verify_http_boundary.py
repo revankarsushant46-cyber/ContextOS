@@ -24,6 +24,7 @@ with TemporaryDirectory() as root:
     assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
     assert call("GET", "/api/state", Host="example.test")[0] == 403
     assert call("GET", "/missing")[0] == 404
+    assert call("GET", "/api/state", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
 
     for body in (b"", b"{broken", b"[]", b"null", b" " * 65537):
         assert call("POST", "/api/add", body)[0] == 400

@@ -38,6 +38,16 @@ Browser dashboard ─── loopback HTTP ─── Python helper
 
 **Privacy boundary:** the workspace and selected copies remain on this computer, unencrypted in local storage. Optional ranking sends only resource types and numeric priority/activity features, not document contents or browsing history. It is not a general backup of unsaved application state.
 
+## Development branch features
+
+The published beta ZIPs predate the automatic file backups, crash recovery, repair and offline Teleport changes. For those features run this checkout from source. Use **Timeline → Offline → Teleport offline** to load an archived snapshot into the working copy and reopen its saved copies in priority order. Live URLs without archives are skipped. Unarchived desktop resources still need their original paths. External applications can use their own network connections.
+
+## Optional PostgreSQL service
+
+The [catalog setup and deployment guide](service/README.md) describes the local development database, tenant-scoped API and GitHub delivery pipeline. The desktop helper keeps its local files and works without PostgreSQL. Sending a snapshot summary requires an explicit command. File contents, private paths, tab URLs, pairing keys and NVIDIA credentials are excluded.
+
+NVIDIA environment keys are consumed at startup so restored programs do not inherit them from ContextOS. Windows users can remove a saved credential in **Smart saves**. Removing a credential does not revoke it at the provider. Use the provider dashboard to revoke a compromised key.
+
 ## Download and run
 
 | Computer | Portable ZIP | After extraction |
@@ -75,10 +85,20 @@ VS Code must be installed to launch editor resources. PDFs use your Windows defa
 
 1. While online, run **Install Web Capture.cmd** once on a PC with Chrome or Edge. This installs Playwright into the project's `.capture` folder using pip. Skip this step for file-only recovery.
 2. Start the helper and open **Vigilant**. For a real external page, add a **Browser tab** named Example with `https://example.com/`. For a local demonstration, choose the bundled Vigilant dashboard instead.
-3. Use **Save snapshot → Keep offline**. Check **Vigilant research notes**, select one public page, name the snapshot and save. Wait for **2/2 offline**. If fewer copies were saved, open **Offline recovery** to see why. Earlier versions and automatic saves contain references only.
+3. Use **Save snapshot → Keep offline**. Check **Vigilant research notes**, select one public page, name the snapshot and save. Wait for **2/2 offline**. If fewer copies were saved, open **Offline recovery** to see why. Automatic snapshots include only the files you explicitly select in Smart saves. Webpage copies require a manual save.
 4. Save the same PDF again. Check **Local vault** to see bytes saved by deduplication. To test recovery after a deletion, use a disposable copy of a document, add it to the workspace and archive it before removing that copy.
 5. Stop and restart the helper with Wi-Fi off. Select the earlier snapshot, then **Offline recovery → Recover offline**. For an older version, use **Timeline → Offline**. The helper verifies each copy, writes a separate file under `local-data\Recovered` and requests a launch in priority order. The original remains untouched. It skips unarchived websites and tries other local resources at their original paths. Desktop apps can still have their own network requirements.
 6. Use **Recovered files** to open the output folder. **Save copy**, **PDF**, **Text** and **Image** export individual files without launching them. Normal **Restore**, **Inspect** and **Teleport** still use original locations and can access the internet.
+
+### Resume after restart in the local build
+
+Start the helper from the same folder. The dashboard remembers your workspace, open view, selected snapshot and Time Machine comparison. After an unexpected helper exit, **Review session** lists the saved working copy or the remaining items from an interrupted restore. Confirm to open them or choose **Dismiss**. The last launch may already have succeeded, so check that item manually. An interrupted offline restore stays offline.
+
+Session information is kept beside the workspace file in `local-data`. Press Control+C for a clean stop. Closing the terminal directly can trigger the recovery prompt. Browser-only crashes do not mark the helper as interrupted. Only persisted workspace changes and completed backups survive. Unsaved editor buffers, running processes and queued saves cannot be reconstructed.
+
+### Automatic file backups in the local build
+
+Open **Smart saves → Save snapshots automatically**, select files under **Back up files offline**, choose the threshold and save settings. Leave the helper running. It samples file metadata every five seconds and queues a snapshot after the threshold. Rapid changes can share one version. A path change requires selecting the new path. Turning automatic saves off clears file selections. Existing archived versions remain available. Check the offline count after each save for missing files or quota errors.
 
 ### What gets archived
 
@@ -92,7 +112,16 @@ VS Code must be installed to launch editor resources. PDFs use your Windows defa
 
 **Preview** checks local files, folders and selected document viewers without launching anything. **Ready** means the local path exists. **Missing** marks unavailable targets. **Unverified** includes websites and registered apps. Preview does not contact websites or verify that an app will launch.
 
-When something is missing, **Restore except missing** runs the other items from that preview, including unverified links. Use **Offline recovery** for saved copies and to skip live web pages. A successful launch request means Windows accepted the request.
+### Repair a moved resource
+
+1. Select the original snapshot, click **Preview** and wait for the checks to finish.
+2. On a missing item, click **Locate replacement**. Browse for the moved file, folder or app, or paste its full path. For a missing document viewer you can keep the same file and switch to the system default.
+3. Choose **Update working copy**. If you previously removed the resource, **Add to working copy** brings it back. Use **Open working copy** on that row to launch just the replacement. Undo and redo work like other workspace edits.
+4. Save a new snapshot to restore from the new location. The old preview still reports the old path as missing. Existing snapshots and offline copies stay intact.
+
+If the helper can no longer find a timestamp when you preview, restore, load or teleport, the dashboard offers the latest version in that workspace. Check the displayed name and time before confirming. Closing the dialog cancels the switch.
+
+When something is missing, **Restore except missing** runs the other items from that preview, including unverified links. Use **Offline recovery** for saved copies and to skip live web pages. A successful launch request means the operating system accepted the request.
 
 - **Stop pending** leaves open applications alone. An in-progress launch can finish.
 - **Retry failed only** retries failed requests from that run. After stopping, **Retry failed and pending** includes items the heap has yet to pop.

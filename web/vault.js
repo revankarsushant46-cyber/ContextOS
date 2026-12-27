@@ -6,11 +6,15 @@ function vaultBytes(bytes) {
   return (bytes / unit).toLocaleString(undefined, { maximumFractionDigits: 1 }) + (unit === 1024 ? ' KiB' : ' MiB');
 }
 
+function archiveFiles(list) {
+  return list.filter(r => ['pdf', 'document'].includes(r.kind) ||
+    (r.kind === 'editor-file' && /\.(md|txt|py|js|ts|html|css|java|c|cpp|h|csv|json|ipynb|xlsx|pdf|docx?)$/i.test(r.target)));
+}
+
 function archiveChoices(project) {
   if (demoMode) return '';
   const list = resources(project);
-  const files = list.filter(r => ['pdf', 'document'].includes(r.kind) ||
-    (r.kind === 'editor-file' && /\.(md|txt|py|js|ts|html|css|java|c|cpp|h|csv|json|ipynb|xlsx|pdf|docx?)$/i.test(r.target)));
+  const files = archiveFiles(list);
   const pages = list.filter(r => r.kind === 'tab');
   const pageOption = r => {
     const allowed = /^https:\/\/[^?#]+$/.test(r.target) || r.target.startsWith(location.origin + '/demo/');
@@ -63,9 +67,12 @@ async function showVault(project) {
       <button id="vault-pin" type="button" class="button flat" data-action="vault-pin"
         aria-pressed="${data.pinned}" aria-label="Pin previews">${icon('lock', 'small')}<span aria-live="polite"></span></button></div>
     <p>Recover saved versions to a new folder and open them in priority order. Other local items use their original paths. Websites without copies are skipped.</p>
+    <p>Teleport offline also replaces the working copy with this snapshot. Undo restores the previous list.</p>
     <ol class="vault-list">${data.rows.map(vaultRow).join('')}</ol><p id="vault-feedback" role="status" hidden></p>
     <div id="vault-stats">${vaultSummary(data)}</div>`,
-    action('vault-folder','Recovered files','folder') + action('vault-go','Recover offline','play','primary',disabled(anyRestoreRunning())));
+    action('vault-folder','Recovered files','folder') +
+    action('vault-teleport','Teleport offline','zap','',disabled(anyRestoreRunning())) +
+    action('vault-go','Recover offline','play','primary',disabled(anyRestoreRunning())));
   const pin = form.querySelector('#vault-pin');
   const updatePin = () => {
     pin.setAttribute('aria-pressed', String(data.pinned));
@@ -89,6 +96,14 @@ async function showVault(project) {
       if (button === pin) {
         data = await api(name, { ...request, pinned: !data.pinned });
         updatePin();
+        return;
+      }
+      if (name === 'vault-teleport') {
+        const result = await api('teleport', { ...request, offline: true });
+        setState(result.state);
+        selection(workspace()).selected = result.at;
+        if (form.isConnected) dialog.close();
+        await followRestore(workspace(), result.run, false);
         return;
       }
       if (name === 'vault-go') {

@@ -53,6 +53,22 @@ def check_versions(folder):
         launch.assert_called_once()
         assert Path(launch.call_args.args[0]["target"]).read_bytes() == b"PDF version one"
         assert not source.exists()
+        launch.reset_mock()
+        app.dispatch("remove", {"workspace": project["id"], "id": doc["id"]})
+        with patch("socket.create_connection", side_effect=AssertionError("Network used")), \
+             patch("webbrowser.open", side_effect=AssertionError("Live tab requested")):
+            jump = app.dispatch("teleport", params | {"offline": True})
+            live = app.restores[jump["run"]["id"]]
+            deadline = time.monotonic() + 5
+            while live["status"] == "Running" and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert live["offline"] and [step["outcome"] for step in live["steps"]] == ["Skipped", "Recovered"]
+            assert Path(launch.call_args.args[0]["target"]).read_bytes() == b"PDF version one"
+            launch.assert_called_once()
+            assert len(app.projects[0]["resources"]) == 2
+        app.dispatch("undo", {"workspace": project["id"]})
+        assert len(app.projects[0]["resources"]) == 1
+        app.dispatch("redo", {"workspace": project["id"]})
     project = app.projects[0]
     missing = save(app, project, [doc["id"]])
     assert not missing["archived"]

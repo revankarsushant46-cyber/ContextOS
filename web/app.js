@@ -138,7 +138,11 @@ async function api(path, data) {
   } catch {
     throw new Error('The local helper returned an unexpected response. Restart ContextOS and try again.');
   }
-  if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+  if (!response.ok) {
+    const error = new Error(result.error || 'The request could not be completed.');
+    if (result.code === 'snapshot_unavailable' && result.latest) error.latest = result.latest;
+    throw error;
+  }
   return result;
 }
 
@@ -317,6 +321,86 @@ function snapshotsPanel(item) {
   </section>`;
 }
 
+function repairActions(item, run, step) {
+  if (demoMode || !run.preview || run.status !== 'Complete' || step.outcome !== 'Missing') return '';
+  const saved = step.resource;
+  const current = resources(item).find(row => row.id === saved.id);
+  const attrs = `data-id="${escapeHtml(saved.id)}"`;
+  if (current && ['target', 'kind', 'viewer'].some(key => current[key] !== saved[key])) {
+    return `<small>Working copy differs</small>${action('open-current', 'Open working copy', 'play', 'flat repair-link', attrs)}`;
+  }
+  return action('locate', 'Locate replacement', 'folder', 'flat repair-link', attrs);
+}
+
+function locateReplacement(item, id) {
+  const run = state.runs.get(item.id);
+  const saved = run.steps.find(step => step.resource.id === id).resource;
+  const add = !resources(item).some(row => row.id === id);
+  const picker = { application: 'pick-application', pdf: 'pick-document', document: 'pick-document',
+    'editor-file': 'pick-editor-file' }[saved.kind] || 'pick-folder';
+  const form = openDialog('Locate replacement', `
+    <div class="repair-original"><strong>${escapeHtml(saved.name)}</strong>
+      <small>${escapeHtml(saved.target)}</small></div>
+    <label class="field">Replacement path<input name="target" required maxlength="4096"
+      value="${escapeHtml(saved.target)}" spellcheck="false" autofocus></label>
+    <div class="button-group">${action('browse-replacement', 'Browse', 'folder')}</div>
+    ${saved.viewer ? `<label class="check-field"><input type="checkbox" name="default_viewer"> Use the system default instead of ${escapeHtml(saved.viewer)}</label>` : ''}
+    <p>${add ? 'This adds the item back to' : 'This updates only'} the working copy. Save a new snapshot to restore from this path. Earlier snapshots stay unchanged.</p>`,
+    formButtons(add ? 'Add to working copy' : 'Update working copy'));
+  const browse = form.querySelector('[data-action="browse-replacement"]');
+  browse.addEventListener('click', async () => {
+    browse.disabled = true;
+    try {
+      const result = await api(picker, { workspace: item.id });
+      if (result.selected && form.isConnected) {
+        form.elements.target.value = result.target;
+        form.querySelector('.form-error').hidden = true;
+        form.querySelector('.dialog-feedback').hidden = true;
+        form.elements.target.focus();
+      }
+    } catch (error) {
+      if (form.isConnected) toast(error.message, true);
+    } finally { browse.disabled = false; }
+  });
+  submitForm(form, async fields => {
+    setState(await api('relink', { workspace: item.id, at: run.at, id, add, target: fields.target,
+      default_viewer: fields.default_viewer === 'on' }));
+    render();
+    toast('Working copy updated. Save a snapshot to keep this version.');
+    state.dialogTrigger = { action: 'open-current', id };
+  });
+}
+
+// Preserve the requested action and pin confirmation to the exact timestamp shown.
+function confirmLatest(item, error, mode) {
+  const { name, at, count: total } = error.latest;
+  const labels = { preview: 'Preview latest', restore: 'Restore latest', load: 'Load latest', teleport: 'Teleport to latest' };
+  const consequences = {
+    preview: 'Check the latest snapshot without opening anything.',
+    restore: 'Open the resources from this snapshot.',
+    load: 'Replace the working copy with this snapshot.',
+    teleport: 'Replace the working copy and open the resources from this snapshot.',
+  };
+  const form = openDialog('Snapshot unavailable', `<p>The selected snapshot is unavailable. The latest saved version is</p>
+    <div class="repair-original"><strong>${escapeHtml(name)}</strong><small>${localDate(at)} · ${count(total, 'resource')}</small></div>
+    <p>${consequences[mode]}</p>`, formButtons(labels[mode]));
+  submitForm(form, async () => {
+    const payload = await api('state');
+    const fresh = payload.projects.find(project => project.id === item.id);
+    if (!fresh?.snapshots.some(snapshot => snapshot.at === at)) throw new Error('This version is no longer available. Refresh the dashboard.');
+    const route = mode === 'preview' ? 'restore' : mode;
+    const result = await api(route, { workspace: item.id, at, preview: mode === 'preview' });
+    setState(mode === 'load' ? result : result.state || payload);
+    selection(fresh).selected = at;
+    dialog.close();
+    if (mode === 'load') {
+      state.tab = 'workspace';
+      render();
+      toast('Snapshot loaded into the working copy.');
+    } else await followRestore(fresh, result.run || result, mode === 'preview');
+  });
+}
+
 function restoreContent(item) {
   const run = state.runs.get(item.id);
   if (!run) return '<p class="empty">Select a snapshot to preview or run its restore order. Higher priorities open first.</p>';
@@ -325,7 +409,7 @@ function restoreContent(item) {
   const missing = run.steps.filter(step => step.outcome === 'Missing').length;
   const stopped = run.status === 'Stopped';
   const label = stopped ? 'Stopped' : !complete && run.stopping ? 'Stopping…' : complete && failed ? `${failed} failed` : complete && missing ? `${missing} missing` : run.status;
-  const options = !demoMode && run.at ? `data-run="${run.id}"` : '';
+  const options = !demoMode && (run.at || run.revision) ? `data-run="${run.id}"` : '';
   let control = '';
   if (options && !complete && !run.preview) {
     control = action('stop-restore', 'Stop pending', 'pause', '', options + ' ' + disabled(run.stopping));
@@ -339,11 +423,11 @@ function restoreContent(item) {
     ${control ? `<div class="restore-control">${control}</div>` : ''}
     ${run.steps.length ? `<ol class="steps">${run.steps.map((step, index) => `<li class="step">
       <span class="step-number">${String(index + 1).padStart(2, '0')}</span>
-      <span><strong>${escapeHtml(step.resource.name)}</strong><small class="${['Failed', 'Missing'].includes(step.outcome) ? 'failed' : ''}">${escapeHtml(step.message ? step.outcome + ' · ' + step.message : `${step.outcome} · ${step.remaining} left in heap`)}</small></span>
+      <span><strong>${escapeHtml(step.resource.name)}</strong><small class="${['Failed', 'Missing'].includes(step.outcome) ? 'failed' : ''}">${escapeHtml(step.message ? step.outcome + ' · ' + step.message : `${step.outcome} · ${step.remaining} left in heap`)}</small>${repairActions(item, run, step)}</span>
       <span class="priority${step.resource.priority >= 75 ? ' high' : ''}" aria-label="Priority ${step.resource.priority}">${step.resource.priority}</span>
     </li>`).join('')}</ol>` : ''}
     ${run.offline && complete ? action('vault-folder', 'Recovered files', 'folder', 'flat') : ''}
-    <p class="lookup-note">${escapeHtml(run.name)} · AVL lookup visited ${count(run.visits, 'node')}</p>`;
+    <p class="lookup-note">${escapeHtml(run.name)}${run.at ? ' · AVL lookup visited ' + count(run.visits, 'node') : ''}</p>`;;
 }
 
 function restorePanel(item) {
@@ -450,9 +534,71 @@ function providerBadge(item) {
   return `${icon(item.provider?.state === 'connected' ? 'check' : 'spark', 'small')}${labels[item.provider?.state] || labels.unverified}`;
 }
 
+let session;
+let lastPosition;
+let positionWrite = Promise.resolve();
+
+function rememberView(item) {
+  if (!session) return;
+  const { selected, before, after } = selection(item);
+  const position = { workspace: item.id, tab: state.tab, selected, before, after };
+  const key = JSON.stringify(position);
+  if (lastPosition === key) return;
+  lastPosition = key;
+  positionWrite = positionWrite.then(() => api('session-position', position)).catch(() => {
+    lastPosition = null;
+    toast('Could not save your dashboard position.', true);
+  });
+}
+
+function recoveryBanner() {
+  if (!session?.recovery) return '';
+  const target = state.projects.find(p => p.id === session.target);
+  const interrupted = session.restore;
+  const detail = interrupted ? 'A restore was interrupted. Review the remaining items before opening them.'
+    : 'Your saved working copy is available. Review it before reopening apps and tabs.';
+  return `<section class="session-banner" aria-label="Session recovery">
+    <div><strong>ContextOS stopped unexpectedly</strong>
+    <p>${target ? escapeHtml(target.name) + ' · ' + detail : 'The previous workspace is unavailable.'}</p></div>
+    <div class="button-group">${target ? action('review-session', 'Review session', 'clock') : ''}
+    ${action('dismiss-session', 'Dismiss', '', 'flat')}</div></section>`;
+}
+
+async function reviewSession() {
+  const item = state.projects.find(p => p.id === session.target);
+  const recovery = session.recovery;
+  const record = session.restore;
+  const saved = record?.at ? (await api('snapshot', { workspace: item.id, at: record.at })).snapshot : null;
+  const rows = saved?.resources || resources(item);
+  const pending = rows.filter(r => !record || record.pending?.includes(r.id)).sort((a, b) => b.priority - a.priority);
+  const uncertain = rows.find(r => r.id === record?.uncertain);
+  const changed = record && !saved && record.revision !== item.revision;
+  const mode = record?.offline ? 'Recover offline' : 'Open';
+  const form = openDialog('Review session', `
+    <div class="repair-original"><strong>${escapeHtml(item.name)}</strong>
+      <small>${saved ? escapeHtml(saved.name) + ' · ' + localDate(saved.at) : 'Last saved working copy'}</small></div>
+    ${uncertain ? `<p>Check <strong>${escapeHtml(uncertain.name)}</strong> manually. It may already have opened and will be skipped.</p>` : ''}
+    ${changed ? '<p>The working copy has changed. Close this dialog and check the current resources.</p>'
+      : pending.length ? `<p>${record?.offline ? 'Offline recovery will skip websites without saved copies.' : 'These items will open in priority order. Websites may use the internet.'}</p>
+        <ol class="steps session-items">${pending.map(r => `<li class="step">${typeIcon(r.kind)}
+        <span><strong>${escapeHtml(r.name)}</strong><small>${escapeHtml(r.target)}</small></span>
+        <span class="priority">${r.priority}</span></li>`).join('')}</ol>` : '<p>No remaining items to open.</p>'}`,
+    pending.length && !changed ? formButtons(mode + ' · ' + count(pending.length, 'item')) : '');
+  if (!pending.length || changed) return;
+  submitForm(form, async () => {
+    const run = await api('resume-session', { workspace: item.id, recovery, revision: item.revision });
+    session.recovery = null;
+    setWorkspace(item.id);
+    if (saved) selection(item).selected = saved.at;
+    dialog.close();
+    await followRestore(item, run, false);
+  });
+}
+
 function render() {
   const item = workspace();
   const pending = state.jobs.get(item.id) || 0;
+  rememberView(item);
   const activeTab = state.tab;
   const latest = item.snapshots[0];
   const tab = (name, label, symbol) => `<button class="tab${activeTab === name ? ' active' : ''}" type="button" data-action="tab" data-tab="${name}" aria-pressed="${activeTab === name}">${icon(symbol, 'small')}${label}</button>`;
@@ -462,6 +608,7 @@ function render() {
       <header class="header"><span class="breadcrumb">${icon('folder', 'small')}<span>Workspaces</span><span class="crumb-sep" aria-hidden="true">/</span><strong>${escapeHtml(item.name)}</strong></span>
         <div class="header-tools"><span id="helper-status" class="connection${state.connected ? '' : ' offline'}" role="status">${helperStatus()}</span>${action('theme', '', 'moon', 'flat theme-button')}</div>
       </header>
+      ${recoveryBanner()}
       <section class="hero"><div class="hero-top"><div class="hero-title"><h1>${escapeHtml(item.name)}</h1>
         ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}</div>
         <div class="hero-actions">${demoMode ? '<a class="button large primary" href="setup.html">Set up on Windows</a>' : `${pending ? `<span class="connection">${count(pending, 'save')} in queue</span>` : ''}${action('settings', 'Smart saves', 'zap', 'large')}${action('save', 'Save snapshot', 'save', 'large primary')}`}</div></div>
@@ -660,9 +807,17 @@ function showStructures() {
 function showSettings(item) {
   const prefs = item.settings;
   const providers = [['rules', 'Activity rules'], ['ollama', 'Local Ollama'], ['nvidia', 'NVIDIA API']];
+  const backupChoices = demoMode ? [] : archiveFiles(resources(item));
   const form = openDialog('Smart saves', `
     <label class="check-field"><input type="checkbox" name="track" ${prefs.track ? 'checked' : ''}> <span><strong>Track focused time for saved resources</strong><small>Records focus sessions on this PC. It skips private tabs and ignores typing and page contents.</small></span></label>
-    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Saves workspace references after edits settle or focus time accumulates. Use Save snapshot to archive content.</small></span></label>
+    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Save after workspace edits, file changes or tracked activity. Webpage copies require a manual save.</small></span></label>
+    ${backupChoices.length ? `<section class="vault-choice" id="auto-files" ${prefs.auto ? '' : 'hidden'}>
+      <h3>${icon('lock', 'small')} Back up files offline <small>Optional</small></h3>
+      <p>Choose up to 20 files, 64 MiB each. Copies stay unencrypted on this device. Keep the helper running to detect changes.</p>
+      <div class="vault-files">${backupChoices.map(row => `<label class="check-field">
+        <input type="checkbox" name="backup" value="${row.id}" ${prefs.backup_files?.[row.id] === row.target ? 'checked' : ''}>
+        <span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.target)}</small></span></label>`).join('')}</div>
+    </section>` : ''}
     <label class="field">Auto-save threshold in minutes<input type="number" name="minutes" min="1" max="120" required value="${prefs.minutes}"></label>
     <label class="check-field"><input type="checkbox" name="live" ${prefs.live ? 'checked' : ''}> <span><strong>Refresh suggested priorities in the background</strong><small>Checks about every 90 seconds while ContextOS is running.</small></span></label>
     <label class="field">Priority provider<select name="provider">${providers.map(([value, label]) => `<option value="${value}" ${prefs.provider === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
@@ -671,10 +826,13 @@ function showSettings(item) {
       <p id="nvidia-key-status" role="status">Checking the helper’s NVIDIA key…</p>
       <div class="button-group">${action('test-nvidia', 'Test NVIDIA connection', 'spark', '', 'disabled')}${action('toggle-nvidia-key', 'Connect or replace key', 'lock')}</div>
       <div id="nvidia-replacement" class="document-controls" hidden><label class="field">New NVIDIA API key<input id="new-nvidia-key" type="password" maxlength="512" autocomplete="off" spellcheck="false"><small>Your key is checked with NVIDIA, then encrypted for this Windows account.</small></label>${action('replace-nvidia', 'Verify and save key', 'check')}</div>
+      <button type="button" class="button flat" data-action="forget-nvidia" hidden>Remove saved key</button>
       <p id="nvidia-test-result" role="status" hidden></p>
     </div>
     <div class="pairing-area">${action('get-pairing', 'Get capture pairing key', 'frame')}<p>Use this local pairing key with the ContextOS browser or VS Code extension.</p><input aria-label="Capture pairing key" id="pairing-key" readonly hidden></div>`, formButtons('Save settings'));
-  const { provider, model } = form.elements;
+  const { provider, model, auto } = form.elements;
+  const filePanel = form.querySelector('#auto-files');
+  if (filePanel) auto.addEventListener('change', () => { filePanel.hidden = !auto.checked; });
   const models = { [prefs.provider]: prefs.model };
   let previous = prefs.provider;
   let status;
@@ -688,6 +846,7 @@ function showSettings(item) {
       ? 'Leave blank to use the default model. NVIDIA receives resource types, assigned priorities and numeric focus totals.'
       : 'Ollama runs on this PC. The model receives resource types, assigned priorities and numeric focus totals.';
     form.querySelector('[data-action="test-nvidia"]').disabled = !nvidia || !status?.nvidia_key_available;
+    form.querySelector('[data-action="forget-nvidia"]').hidden = state.mac || status?.source !== 'Windows-protected';
     form.querySelector('[data-action="toggle-nvidia-key"]').hidden = state.mac;
     form.querySelector('[data-action="toggle-nvidia-key"]').lastChild.textContent = status?.nvidia_key_available ? 'Replace API key' : 'Connect API key';
   }
@@ -713,7 +872,10 @@ function showSettings(item) {
     if (form.isConnected) form.querySelector('#nvidia-key-status').textContent = error.message;
   });
   submitForm(form, async fields => {
-    setState(await api('settings', { workspace: item.id, track: fields.track === 'on', auto: fields.auto === 'on', live: fields.live === 'on',
+    const selected = new Set(new FormData(form).getAll('backup'));
+    const backup_files = Object.fromEntries(backupChoices.filter(r => auto.checked && selected.has(r.id))
+      .map(r => [r.id, r.target]));
+    setState(await api('settings', { workspace: item.id, backup_files, track: fields.track === 'on', auto: fields.auto === 'on', live: fields.live === 'on',
       minutes: Number(fields.minutes), model: fields.model.trim(), provider: fields.provider }));
     render();
     refreshActivity();
@@ -1026,6 +1188,7 @@ async function teleport(item, at) {
 }
 
 async function followRestore(item, run, preview) {
+  if (!preview && session) session.recovery = null;
   state.runs.set(item.id, run);
   render();
   const restorePanel = document.querySelector('#restore-title');
@@ -1057,7 +1220,9 @@ async function followRestore(item, run, preview) {
       }
     }
     const failed = run.steps.filter(step => step.outcome === 'Failed').length;
-    if (run.status === 'Stopped') {
+    if (run.error) {
+      toast(run.error, true);
+    } else if (run.status === 'Stopped') {
       toast('Stopped pending launches. Already opened apps stay open.');
     } else if (run.offline) {
       const total = outcome => run.steps.filter(step => step.outcome === outcome).length;
@@ -1176,6 +1341,12 @@ app.addEventListener('click', async event => {
         refreshComparison();
         refreshActivity();
         break;
+      case 'review-session': await reviewSession(); break;
+      case 'dismiss-session':
+        await api('dismiss-session', { workspace: item.id, recovery: session.recovery });
+        session.recovery = null;
+        render();
+        break;
       case 'new-project': showNewProject(); break;
       case 'structures': showStructures(); break;
       case 'restore-lab': showRestoreLab(workspace()); break;
@@ -1216,6 +1387,11 @@ app.addEventListener('click', async event => {
         render();
         app.querySelector(`[data-at="${at}"]`).focus({ preventScroll: true });
         break;
+      case 'locate': locateReplacement(item, id); break;
+      case 'open-current':
+        await api('open-resource', { workspace: item.id, id });
+        toast('Opening the working copy.');
+        break;
       case 'preview': await runRestore(item, true); break;
       case 'restore': await runRestore(item, false); break;
       case 'stop-restore':
@@ -1235,7 +1411,9 @@ app.addEventListener('click', async event => {
       case 'refresh-priorities': await refreshPriorities(item, button); break;
     }
   } catch (error) {
-    toast(error.message, true);
+    if (error.latest && state.workspaceId === item.id && ['preview', 'restore', 'load', 'teleport'].includes(name)) {
+      confirmLatest(item, error, name);
+    } else toast(error.message, true);
   }
 });
 
@@ -1330,6 +1508,7 @@ app.addEventListener('change', event => {
     const item = workspace();
     const picks = selection(item);
     picks[field] = event.target.value;
+    rememberView(item);
     picks.comparison = undefined;
     event.target.closest('.compare-pick').querySelector('small').textContent = compareSnapshotMeta(item, picks[field]);
     document.querySelector('#compare-result').innerHTML = compareContent(picks);
@@ -1390,6 +1569,21 @@ dialog.addEventListener('click', async event => {
     } catch (error) {
       toast(error.message, true);
     }
+  }
+  if (button?.dataset.action === 'forget-nvidia') {
+    if (!window.confirm('Remove the saved Windows key for all workspaces? An environment key may still be available.')) return;
+    button.disabled = true;
+    try {
+      const result = await api('forget-nvidia', { workspace: state.workspaceId, confirm: true });
+      button.form.dispatchEvent(new CustomEvent('provider-verified', { detail: result.status }));
+      button.form.querySelector('#new-nvidia-key').value = '';
+      const note = button.form.querySelector('#nvidia-test-result');
+      note.hidden = false;
+      note.textContent = 'Saved key removed from this device. Revoke it at NVIDIA to invalidate it elsewhere.';
+      setState(await api('state'));
+      render();
+    } catch (error) { toast(error.message, true); }
+    finally { button.disabled = false; }
   }
   if (button?.dataset.action === 'toggle-nvidia-key') {
     const replacement = dialog.querySelector('#nvidia-replacement');
@@ -1482,7 +1676,19 @@ setInterval(async () => {
 
 api('state').then(payload => {
   setState(payload);
+  session = payload.session;
+  if (session) {
+    const pos = session.position;
+    if (state.projects.some(project => project.id === pos.workspace)) {
+      setWorkspace(pos.workspace);
+      state.tab = ['workspace', 'timeline', 'activity', 'compare'].includes(pos.tab) ? pos.tab : 'workspace';
+      state.picks.set(pos.workspace, { selected: pos.selected, before: pos.before, after: pos.after });
+    }
+    session.target = session.restore?.workspace || state.workspaceId;
+  }
   render();
+  if (state.tab === 'compare') refreshComparison();
+  if (state.tab === 'activity') refreshActivity();
 }).catch(error => {
   app.textContent = error.message;
   app.setAttribute('aria-busy', 'false');

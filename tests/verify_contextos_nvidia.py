@@ -5,7 +5,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+import os
 from http_bridge import ContextOS, exchange
+import activity
 from activity import NVIDIA_DEFAULT_MODEL, NVIDIA_MODEL_URL, NvidiaError, nvidia_scores
 
 
@@ -60,5 +62,15 @@ with TemporaryDirectory() as directory, patch.dict('os.environ', {'CONTEXTOS_NVI
         app.queue.join()
         assert workspace['snapshots'][-1]['ranking'] == 'Activity rules (model unavailable)'
     assert key not in app.data_path.read_text()
+    request('settings', {'provider': 'ollama', 'model': 'nvapi-example', 'minutes': 5}, expected=400)
+    with patch('contextos.MAC', False):
+        app.credentials.key = key
+        request('forget-nvidia', {}, expected=400)
+        request('forget-nvidia', {'confirm': True})
+        assert not app.credentials.key
+    with patch.object(activity, '_helper_key', ''), patch.dict(os.environ, NVIDIA_API_KEY=key):
+        activity.isolate_provider_key()
+        assert activity.nvidia_key() == key
+        assert 'CONTEXTOS_NVIDIA_API_KEY' not in os.environ and 'NVIDIA_API_KEY' not in os.environ
 
 print('NVIDIA payload, key handling, connection testing, rejection message, priority scoring, and offline fallback passed.')

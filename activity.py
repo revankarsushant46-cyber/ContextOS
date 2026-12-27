@@ -355,6 +355,7 @@ def nvidia_scores(model, metrics, access_key=None):
 
 
 def rank_resources(resources, activity, model, provider="ollama", access_key=None):
+    resources = [item for item in resources if not item.get("priority_locked")]
     if not resources:
         return "Manual"
     times = recent_times(activity)
@@ -378,5 +379,6 @@ def rank_resources(resources, activity, model, provider="ollama", access_key=Non
         base = signals["manual"]
         bonus = min(25, signals["seconds"] // 30 + signals["visits"] * 2)
         item["base_priority"] = base
+        item["signals"] = {"seconds": signals["seconds"], "visits": signals["visits"]}
         item["priority"] = max(base - 20, min(base + 25, scores[index])) if scores is not None else min(100, base + bonus)
     return method

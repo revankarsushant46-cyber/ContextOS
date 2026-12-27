@@ -132,6 +132,8 @@ def clean_resource(body):
         if kind == "application" and not MAC and Path(target).suffix.lower() != ".exe":
             raise UserError("Choose a Windows application ending in .exe.")
     item = resource(kind, name, target, priority)
+    if body.get("priority_locked") is True:
+        item["priority_locked"] = True
     if kind in {"pdf", "document"} and body.get("viewer"):
         viewer = local_path(string_field(body, "viewer", 4096))
         if not installed_application(viewer):
@@ -164,6 +166,18 @@ def timestamp(value):
 
 def snapshot(name, resources, moment):
     return {"name": name, "at": timestamp(moment), "resources": deepcopy(resources)}
+
+
+def same_checkpoint(previous, saved):
+    """Ignore time and scoring telemetry, but preserve order, file versions and failed copies."""
+    def rows(entry):
+        return [{k: v for k, v in row.items() if k != "signals"} for row in entry["resources"]]
+
+    return (previous.get("source") == "Automatic"
+            and previous.get("ranking") == saved["ranking"]
+            and previous.get("vault") == saved.get("vault")
+            and not any(e.get("error") for e in saved.get("vault", {}).values())
+            and rows(previous) == rows(saved))
 
 
 def project(name, description, resources, snapshots):
@@ -454,7 +468,8 @@ class ContextOS:
                 "snapshots": [{"name": saved["name"], "at": saved["at"], "count": len(saved["resources"]),
                                "offline": sum("copy" in e["assets"] for e in saved.get("vault", {}).values()),
                                "attempted": len(saved.get("vault", {})), "pinned": saved.get("pinned", False),
-                               "source": saved.get("source", "Manual"), "ranking": saved.get("ranking", "Manual")}
+                               "source": saved.get("source", "Manual"), "ranking": saved.get("ranking", "Manual"),
+                               "reason": saved.get("reason"), "changes": saved.get("changes")}
                               for saved in self.indices[item["id"]].newest_first()],
                 "undo": len(item["undo"]), "redo": len(item["redo"]),
                 "settings": DEFAULTS | item.get("settings", {}) | {"provider": model_provider(item.get("settings", {}))},
@@ -507,6 +522,7 @@ class ContextOS:
                 updated = deepcopy(saved["resources"])
                 for item in updated:
                     item["priority"] = item.pop("base_priority", item["priority"])
+                    item.pop("signals", None)
             elif action in {"add", "edit", "relink"}:
                 item = self.replacement(workspace, body) if action == "relink" else clean_resource(body)
                 lookup = {resource_key(other) for other in current if other["id"] != body.get("id") or action == "add"}
@@ -641,6 +657,8 @@ class ContextOS:
         if chosen and self.vault.protection.locked:
             raise UserError("Unlock the vault before saving offline copies.")
         job = {"id": uuid4().hex, "status": "Queued", "ahead": self.queue.qsize()}
+        if automatic:
+            job["reason"] = ("Workspace edited" if workspace.get("dirty_since") else "Focus interval reached")
         if body.get("layout") is True:
             job["layout"] = True
         self.jobs[job["id"]] = job
@@ -688,8 +706,18 @@ class ContextOS:
                 saved.update(source="Automatic" if automatic else "Manual", ranking=ranking)
                 if staged:
                     saved["vault"] = self.vault.install(staged)
-                history.append(saved)
                 previous_versions = workspace.get("backup_versions")
+                saved["reason"] = ("Selected file changed" if versions and previous_versions and previous_versions != versions
+                                   else job.get("reason", "Manual checkpoint"))
+                duplicate = automatic and bool(history) and same_checkpoint(history[-1], saved)
+                if not duplicate:
+                    if history:
+                        changes = self.diff(history[-1], saved)
+                        saved["changes"] = {k: len(changes[k]) for k in ("added", "removed", "changed")}
+                    history.append(saved)
+                previous_check = workspace.get("auto_checked")
+                if automatic:
+                    workspace["auto_checked"] = saved["at"]
                 if versions is not None:
                     workspace["backup_versions"] = versions
                 dirty = workspace.get("dirty_since")
@@ -699,7 +727,12 @@ class ContextOS:
                 try:
                     self.persist()
                 except OSError:
-                    history.pop()
+                    if not duplicate:
+                        history.pop()
+                    if previous_check is None:
+                        workspace.pop("auto_checked", None)
+                    else:
+                        workspace["auto_checked"] = previous_check
                     if previous_versions is None:
                         workspace.pop("backup_versions", None)
                     else:
@@ -713,8 +746,11 @@ class ContextOS:
                                 self.vault.sizes.pop(digest, None)
                     self.vault.reindex(self.projects)
                     raise
-                self.indices[workspace["id"]].insert(saved["at"], saved)
-                job.update(status="Saved", at=saved["at"])
+                if duplicate:
+                    job.update(status="Saved", at=history[-1]["at"], reused=True)
+                else:
+                    self.indices[workspace["id"]].insert(saved["at"], saved)
+                    job.update(status="Saved", at=saved["at"])
                 if staged:
                     self.vault.reindex(self.projects)
                     job.update(archived=sum("copy" in e["assets"] for e in saved["vault"].values()),
@@ -881,6 +917,8 @@ class ContextOS:
             due = (now - datetime.fromisoformat(dirty)).total_seconds() >= delay
         elif settings["track"] and workspace["snapshots"]:
             checkpoint = datetime.fromisoformat(workspace["snapshots"][-1]["at"])
+            if workspace.get("auto_checked"):
+                checkpoint = max(checkpoint, datetime.fromisoformat(workspace["auto_checked"]))
             due = focused_since(workspace.get("activity", []), checkpoint) >= delay
         else:
             due = False
@@ -1013,6 +1051,10 @@ class ContextOS:
     def compare(self, workspace, body):
         before, left_visits = self.find_snapshot(workspace, body.get("before"))
         after, right_visits = self.find_snapshot(workspace, body.get("after"))
+        return self.diff(before, after) | {"visits": [left_visits, right_visits]}
+
+    @staticmethod
+    def diff(before, after):
         left = {resource_key(item): item for item in before["resources"]}
         right = {resource_key(item): item for item in after["resources"]}
         added = [item for key, item in right.items() if key not in left]
@@ -1025,10 +1067,14 @@ class ContextOS:
             hashes = [snap.get("vault", {}).get(res["id"], {}).get("assets", {}).get("copy")
                       for snap, res in ((before, prev), (after, item))]
             content = bool(all(hashes) and hashes[0] != hashes[1])
-            if content or any(item.get(f) != prev.get(f) for f in ("name", "priority", "viewer", "prefer_existing")):
-                changed.append({"before": prev, "after": item, "content": content})
+            if (content or bool(hashes[0]) != bool(hashes[1]) or any(
+                    item.get(f) != prev.get(f) for f in ("name", "priority", "priority_locked", "viewer", "prefer_existing"))):
+                change = {"before": prev, "after": item, "content": content}
+                if bool(hashes[0]) != bool(hashes[1]):
+                    change["copy"] = "added" if hashes[1] else "removed"
+                changed.append(change)
         return {"before": before, "after": after, "added": added, "removed": removed, "changed": changed,
-                "unchanged": len(right) - len(added) - len(changed), "visits": [left_visits, right_visits]}
+                "unchanged": len(right) - len(added) - len(changed)}
 
     def restore_trace(self, workspace, at):
         path = []

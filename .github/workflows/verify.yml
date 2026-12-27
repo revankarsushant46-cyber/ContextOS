@@ -1,7 +1,7 @@
 name: ContextOS CI and delivery
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
   workflow_dispatch:
 
@@ -42,6 +42,7 @@ jobs:
           python -B tests/verify_vault.py
           python -B tests/verify_relink.py
           python -B tests/verify_auto_backup.py
+          python -B tests/verify_smart_history.py
           python -B tests/verify_session.py
       - name: Windows desktop and workspace regressions
         if: runner.os == 'Windows'
@@ -129,3 +130,47 @@ jobs:
           path: delivery/
           retention-days: 14
           if-no-files-found: error
+
+  portable:
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || contains(github.event.head_commit.message, '[portable]'))
+    uses: ./.github/workflows/portable-mac.yml
+
+  publish:
+    needs: [portable, deliver]
+    if: github.ref == 'refs/heads/main' && github.repository == 'revankarsushant46-cyber/ContextOS'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: '*-portable'
+          merge-multiple: true
+      - name: Release the tested Windows and Mac packages together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v2.1.0-beta.1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+            exit 0
+          fi
+          sha256sum ContextOS-Windows-x64.zip ContextOS-macOS.zip > SHA256SUMS
+          cat > notes.md <<'EOF'
+          Extract the ZIP for your computer into a fresh folder. Keep any previous installation and its local data.
+
+          - **Windows x64** — Choose **Extract All** and run **Start ContextOS.cmd**.
+          - **Mac, Apple silicon or Intel** — Open **Start ContextOS.command** in Finder.
+
+          Keep the terminal open. Visit http://127.0.0.1:8765/ if your browser doesn't open.
+
+          **Try it offline** — In Vigilant, save a snapshot with the research notes and project folder selected. Turn off Wi-Fi and use **Offline recovery → Save copy**. Try **Versions** after editing a file and saving again.
+
+          This beta adds project recovery, encrypted transfers, optional vault encryption, session recovery, priority locks, automatic snapshot deduplication and Timeline change summaries.
+
+          The packages include Python, Playwright and the vault dependencies. Optional page capture needs Chrome or Edge. The builds are unsigned and the Mac build is not notarized. Share only the original ZIP. Keep your passphrase and a separate backup safe.
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "ContextOS 2.1 Beta 1" --notes-file notes.md ContextOS-Windows-x64.zip ContextOS-macOS.zip SHA256SUMS

@@ -32,6 +32,10 @@ with TemporaryDirectory() as tmp:
     flush()
     first = project["snapshots"][-1]
     assert first["source"] == "Automatic" and list(first["vault"]) == [item["id"]]
+    source.touch()
+    project["dirty_since"] = first["at"]
+    flush()
+    assert project["snapshots"][-1] is first
     app.background_tick()
     assert not project.get("dirty_since")
     source.write_text("second version", encoding="utf8")
@@ -40,6 +44,7 @@ with TemporaryDirectory() as tmp:
     flush()
     second = project["snapshots"][-1]
     assert second["at"] != first["at"]
+    assert second["reason"] == "Selected file changed" and second["changes"]["changed"] == 1
     for version, expected in [(first, "first"), (second, "second version")]:
         copy = app.dispatch("vault-copy", base | {"id": item["id"], "at": version["at"], "role": "copy"})
         assert Path(copy["path"]).read_text(encoding="utf8") == expected

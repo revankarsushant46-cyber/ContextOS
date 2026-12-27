@@ -249,6 +249,7 @@ function actionsMenu(label, actions) {
 }
 
 function priorityLabel(item, project) {
+  if (item.priority_locked) return `<span class="priority" title="Priority locked" aria-label="Locked priority ${item.priority}">${icon('lock', 'small')}${item.priority}</span>`;
   const score = project.priorities?.scores[item.id];
   return `<span class="priority${item.priority >= 75 ? ' high' : ''}" aria-label="Assigned priority ${item.priority}">${item.priority}</span>${Number.isInteger(score) ? `<span class="priority suggested" title="Suggested priority from ${escapeHtml(project.priorities.method)}" aria-label="Suggested priority ${score}">${icon('spark', 'small')}${score}</span>` : ''}`;
 }
@@ -458,8 +459,10 @@ function compareContent(picks) {
   const line = (label, glyph, item, detail) => `<li class="diff-line ${label.toLowerCase()}"><span class="diff-icon">${icon(glyph, 'small')}</span><div><strong>${escapeHtml(item.name)}</strong><span class="diff-detail">${escapeHtml(detail)}</span></div><span class="diff-status">${label}</span></li>`;
   const added = result.added.map(item => line('Added', 'plus', item, item.target));
   const removed = result.removed.map(item => line('Removed', 'minus', item, item.target));
-  const changed = result.changed.map(({ before, after, content }) => {
+  const changed = result.changed.map(({ before, after, content, copy }) => {
     const changes = content ? ['Archived content changed'] : [];
+    if (copy) changes.push(copy === 'added' ? 'Offline copy added' : 'No offline copy in this version');
+    if (before.priority_locked !== after.priority_locked) changes.push(after.priority_locked ? 'Priority locked' : 'Priority unlocked');
     if (before.name !== after.name) changes.push(`Name: ${before.name} → ${after.name}`);
     if (before.priority !== after.priority) changes.push(`Priority: ${before.priority} → ${after.priority}`);
     if (before.viewer !== after.viewer || before.prefer_existing !== after.prefer_existing) changes.push('Document viewer changed');
@@ -508,7 +511,7 @@ function refreshTimeline(item) {
   const config = timelineState(item);
   const query = config.query.trim().toLowerCase();
   const entries = item.snapshots.map((saved, index) => ({ saved, index })).filter(({ saved }) =>
-    `${saved.name} ${saved.at} ${localDate(saved.at)} ${saved.source} ${saved.ranking}`.toLowerCase().includes(query));
+    `${saved.name} ${saved.at} ${localDate(saved.at)} ${saved.source} ${saved.ranking} ${saved.reason || ''}`.toLowerCase().includes(query));
   const picked = selection(item).selected;
   const days = new Map();
   for (const { saved, index } of entries.slice(0, config.limit)) {
@@ -516,11 +519,14 @@ function refreshTimeline(item) {
     if (!days.has(day)) days.set(day, []);
     const previous = item.snapshots[index + 1];
     const current = saved.at === picked;
+    const delta = saved.changes;
+    const details = delta ? ['added', 'removed', 'changed'].filter(key => delta[key]).map(key => `${delta[key]} ${key}`).join(' · ') || 'No resource changes' : '';
     days.get(day).push(`<li class="timeline-node${current ? ' current' : ''}${saved.source === 'Automatic' ? ' automatic' : ''}">
       <span class="timeline-pin">${icon(index === 0 ? 'layers' : 'snapshot', 'small')}</span>
       <article><div class="timeline-node-top"><time datetime="${saved.at}" title="${saved.at}">${escapeHtml(sessionClock.format(new Date(saved.at)))}</time>${snapshotSource(saved)}${current ? '<span class="timeline-selection">Selected</span>' : ''}</div>
         <h3>${escapeHtml(saved.name)}</h3>
         <small class="timeline-meta">${count(saved.count, 'resource')} · ${escapeHtml(saved.ranking)} priorities</small>
+        ${saved.reason ? `<small class="timeline-meta">${escapeHtml(saved.reason)}${details ? ' · ' + escapeHtml(details) : ''}</small>` : ''}
         <div class="timeline-node-bottom"><small class="timeline-connection">${icon('timeline', 'small')}${previous ? `Previous: ${escapeHtml(previous.name)}` : 'First saved version'}</small>
           <div class="button-group">${saved.attempted ? action('vault', 'Offline', 'lock', 'flat', `data-at="${saved.at}"`) : ''}${action('inspect-snapshot', 'Inspect', 'eye', 'flat', `data-at="${saved.at}"`)}${action('teleport', 'Teleport', 'zap', current ? 'primary' : '', `data-at="${saved.at}" ${disabled(anyRestoreRunning())}`)}</div></div>
       </article></li>`);
@@ -690,7 +696,8 @@ function showResource(item, current, initialKind = 'tab') {
     <div class="document-controls" id="document-controls" hidden><div class="button-group">${action('choose-document', 'Browse files', 'folder')}${action('check-viewer', 'Find open viewer', 'monitor')}</div>
       <label class="field">Open with<select name="viewer"><option value="">System default app</option>${current?.viewer ? `<option value="${escapeHtml(current.viewer)}" selected>${escapeHtml(current.viewer.split(/[\\/]/).pop())}</option>` : ''}</select></label>
       <label class="check-field" ${state.mac ? 'hidden' : ''}><input type="checkbox" name="prefer_existing" ${current?.prefer_existing ? 'checked' : ''}> Use matching open window when available</label><div id="viewer-match" role="status"></div></div>
-    <label class="field">Restore priority<input name="priority" type="number" min="0" max="100" step="1" value="${current?.priority ?? kinds[kind].priority}" required><small>Higher numbers open first. Use any whole number from 0 to 100.</small></label>`,
+    <label class="field">Restore priority<input name="priority" type="number" min="0" max="100" step="1" value="${current?.priority ?? kinds[kind].priority}" required><small>Higher numbers open first. Use any whole number from 0 to 100.</small></label>
+    <label class="check-field"><input type="checkbox" name="priority_locked" ${current?.priority_locked ? 'checked' : ''}> Lock this priority during smart saves and live scoring</label>`,
   `${current ? action('remove', 'Remove', '', 'danger', `data-id="${current.id}"`) : ''}${formButtons(current ? 'Save changes' : 'Add resource')}`);
   form.elements.kind.addEventListener('change', () => {
     const type = form.elements.kind.value;
@@ -702,7 +709,7 @@ function showResource(item, current, initialKind = 'tab') {
   });
   form.querySelector('#document-controls').hidden = !['pdf', 'document'].includes(kind);
   submitForm(form, async fields => {
-    const payload = { ...fields, workspace: item.id, id: current?.id, priority: Number(fields.priority), prefer_existing: fields.prefer_existing === 'on' };
+    const payload = { ...fields, workspace: item.id, id: current?.id, priority: Number(fields.priority), priority_locked: fields.priority_locked === 'on', prefer_existing: fields.prefer_existing === 'on' };
     setState(await api(current ? 'edit' : 'add', payload));
     render();
     toast(current ? 'Resource updated.' : 'Resource added.');
@@ -1160,7 +1167,9 @@ function renderPreview() {
   } else {
     content = `<div class="app-preview">${typeIcon(item.kind)}<strong>${escapeHtml(item.name)}</strong><span>${kinds[item.kind].label}</span><p>${demoMode ? 'Sample desktop resource' : 'Open this resource to view it in its desktop app.'}</p></div>`;
   }
-  document.querySelector('#preview-content').innerHTML = `<div class="preview-target"><span>${escapeHtml(item.target)}${item.viewer ? `<small>Opens with ${escapeHtml(item.viewer.split(/[\\/]/).pop())}</small>` : ''}</span><span class="priority" aria-label="Priority ${item.priority}">${item.priority}</span></div>${content}`;
+  const explanation = item.priority_locked ? 'Priority locked at ' + item.priority
+    : item.signals ? `Base ${item.base_priority} → ${item.priority} · ${item.signals.seconds}s in focus · ${count(item.signals.visits, 'visit')} in the last 24 hours at save time` : '';
+  document.querySelector('#preview-content').innerHTML = `${explanation ? `<p class="lookup-note">${escapeHtml(explanation)}</p>` : ''}<div class="preview-target"><span>${escapeHtml(item.target)}${item.viewer ? `<small>Opens with ${escapeHtml(item.viewer.split(/[\\/]/).pop())}</small>` : ''}</span><span class="priority" aria-label="Priority ${item.priority}">${item.priority}</span></div>${content}`;
 }
 
 async function loadSnapshot(item) {

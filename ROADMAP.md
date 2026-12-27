@@ -22,15 +22,15 @@ Preview uses the AVL lookup and reports Ready, Missing or Unverified in heap ord
 
 Run `python tests/verify_relink.py` and `python tests/verify_relink_ui.py` to check the repair flow, including rollback, history preservation and confirmation when another save arrives.
 
-## 3. Explain each save and each priority
+## 3. Explain each save and each priority • implemented
 
-- Add a Timeline entry showing why a snapshot was saved, what changed since the last version, and whether the ranking used manual values, local rules or a model. Reuse Time Machine’s key comparison.
-- Add a per-resource priority lock. Display base priority, observed focus duration, visit count, applied score and fallback reason. For example, 90 seconds and two visits add seven points under the existing local rule.
-- Suppress identical automatic snapshots using a stable comparison of resource keys, metadata and effective priority. Keep intentional manual checkpoints, even when identical. Process accepted jobs in FIFO order.
-- Preserve the current provider boundary. Only resource kinds and numerical signals should reach optional scoring services. Never send URLs, file paths, window captions, conversations or credentials as scoring inputs.
+- Timeline shows why a snapshot was saved, what changed since the last version, and whether the ranking used manual values, local rules or a model. It uses the same comparison as Time Machine.
+- Edit a resource to lock its priority. Timeline and Inspect show the ranking method, base score, focus duration, visits and final score for ranked resources. For example, 90 seconds and two visits add seven points under the local rule.
+- Identical consecutive automatic saves reuse a checkpoint. The FIFO worker compares resource metadata, scores, ranking method and offline copies. Manual checkpoints remain separate.
+- Optional models receive only the resource kind and numeric signals for unlocked items.
 
 **Acceptance test**
-Disconnect the model, trigger an automatic save and verify the displayed fallback. A locked priority stays unchanged. Two equivalent automatic requests create one version. Two deliberate manual saves create two versions with increasing timestamps.
+Run `python -B tests/verify_smart_history.py` to simulate a disconnected model and check fallback. A locked priority stays unchanged. Two equivalent automatic requests create one version. Two deliberate manual saves create two versions with increasing timestamps.
 
 ## 4. Make the college demo portable
 

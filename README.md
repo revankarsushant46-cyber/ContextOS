@@ -38,13 +38,17 @@ Browser dashboard ─── loopback HTTP ─── Python helper
 
 **Privacy boundary:** the desktop saves data locally. Vault copy encryption is opt-in. Optional ranking sends only resource types and numeric priority/activity features, not document contents or browsing history. It is not a general backup of unsaved application state.
 
-## Development branch features
+## Offline recovery and smart saves
 
-The published beta ZIPs predate the automatic file backups, crash recovery, repair and offline Teleport changes. For those features run this checkout from source. Use **Timeline → Offline → Teleport offline** to load an archived snapshot into the working copy and reopen its saved copies in priority order. Live URLs without archives are skipped. Unarchived desktop resources still need their original paths. External applications can use their own network connections.
+In **Edit resource**, enable **Lock this priority** to keep your assigned score. Locked resources are excluded from model requests. **Timeline** shows the save trigger, ranking method and changes since the previous snapshot. **Inspect** shows the base and applied priorities, recent focus time and visits for scored resources.
+
+Consecutive successful automatic saves reuse the previous automatic checkpoint when the resources, order, effective scores, ranking method and archived file hashes match. Activity counters alone do not create a version. A manual save always creates a new checkpoint.
+
+Use **Timeline → Offline → Teleport offline** to load an archived snapshot into the working copy and reopen its saved copies in priority order. Live URLs without archives are skipped. Unarchived desktop resources still need their original paths. External applications can use their own network connections.
 
 ## Project recovery and transfer
 
-Use the source checkout for these features. To install the optional encryption dependency into the project directory, run the following from the repository root and restart the helper. On macOS use `python3`.
+The 2.1 portable packages include vault encryption support. For a source checkout, install the optional dependency from the repository root and restart the helper. On macOS use `python3`.
 
 ```shell
 python -m pip install --only-binary=:all: --target .vault-deps "cryptography>=48,<52"
@@ -71,12 +75,12 @@ NVIDIA environment keys are consumed at startup so restored programs do not inhe
 
 | Computer | Portable ZIP | After extraction |
 | --- | --- | --- |
-| macOS · Apple silicon and Intel | [Download for Mac](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.0.0-beta.2/ContextOS-macOS.zip) | In Finder, double-click **Start ContextOS.command** |
-| Windows x64 | [Download for Windows](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.0.0-beta.1/ContextOS-Windows-x64.zip) | Choose **Extract All**, then double-click **Start ContextOS.cmd** |
+| macOS · Apple silicon and Intel | [Download for Mac](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.1.0-beta.1/ContextOS-macOS.zip) | In Finder, double-click **Start ContextOS.command** |
+| Windows x64 | [Download for Windows](https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.1.0-beta.1/ContextOS-Windows-x64.zip) | Choose **Extract All**, then double-click **Start ContextOS.cmd** |
 
 Use the ZIP for your computer. Both include Python and Playwright. GitHub’s **Code → Download ZIP** contains source only. These are unsigned test builds. The Mac build is not notarized and macOS may block it. Follow your device’s security policy.
 
-1. Extract to a writable local folder. Run the launcher above and leave its terminal open. The dashboard opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Control+C in the terminal to stop.
+1. Extract to a new writable local folder. Keep your old installation and its data. New extractions start with separate history. Run the launcher above and leave its terminal open. The dashboard opens at [127.0.0.1:8765](http://127.0.0.1:8765/). Press Control+C in the terminal to stop.
 2. In **Vigilant → Save snapshot**, tick **Vigilant research notes** under **Keep offline** and save. Try **Offline recovery → Save copy** with Wi-Fi off.
 3. Chrome or Edge is needed for optional web capture. VS Code is needed for editor restore. The sample PDF demo needs neither an API key nor an extension.
 
@@ -233,9 +237,11 @@ python -B tests/verify_capture_ui.py
 ```
 
 ### Automated regression checks
-The Verify application workflow runs on pull requests and main-branch pushes.
+The ContextOS CI and delivery workflow runs on pull requests and pushes to main or release branches.
 The HTTP boundary, NVIDIA mock, vault and Mac routing checks run on Linux,
 Windows and macOS. Windows-only desktop checks additionally run on Windows.
 Run `python -B tests/verify_http_boundary.py` locally for the HTTP smoke and
 authorization checks. Browser/GUI tests remain optional and use synthetic
-local state. CI does not publish a release or require provider credentials.
+local state. No provider credentials are required.
+
+Release branches under `release/` also build and test both ZIPs, including the Windows dashboard test. For a new prerelease, update the tag and title in `.github/workflows/verify.yml` and the download links here. Include `[portable]` in the main push's head commit message to build and publish after regression, database, API delivery and all packaged runtime checks pass. Existing releases are never overwritten.

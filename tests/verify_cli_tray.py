@@ -115,6 +115,6 @@ def verify_cli_against_daemon(root):
 
 with TemporaryDirectory() as directory:
     verify_hotkey_parser()
-    verify_cli_against_daemon(directory)
+    verify_cli_against_daemon(str(Path(directory).resolve()))
 
 print("Hotkey parser, HelperDaemon lifecycle, quick switcher items, and full CLI workflow passed.")

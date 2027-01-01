@@ -220,7 +220,8 @@ def verify_cli_recovery_commands(root):
 
 
 with TemporaryDirectory() as directory:
-    verify_folder_autobackup_and_search(directory)
-    verify_cli_recovery_commands(directory)
+    resolved_dir = str(Path(directory).resolve())
+    verify_folder_autobackup_and_search(resolved_dir)
+    verify_cli_recovery_commands(resolved_dir)
 
 print("Auto folder backups, FTS5 offline search, vault health/pruning, and SSD disaster recovery passed.")

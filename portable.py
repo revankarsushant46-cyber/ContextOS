@@ -284,7 +284,10 @@ def _relative_posix(target, root_path):
     try:
         rel = Path(target).relative_to(root_path)
     except ValueError:
-        return None
+        try:
+            rel = Path(target).resolve().relative_to(Path(root_path).resolve())
+        except (OSError, ValueError):
+            return None
     posix = rel.as_posix()
     if posix == ".":
         return "."

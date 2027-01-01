@@ -187,8 +187,9 @@ def verify_unified_lab(root):
 
 
 with TemporaryDirectory() as directory:
-    verify_setup_and_demo(directory)
-    verify_portable_transfer(directory)
-    verify_unified_lab(directory)
+    resolved_dir = str(Path(directory).resolve())
+    verify_setup_and_demo(resolved_dir)
+    verify_portable_transfer(resolved_dir)
+    verify_unified_lab(resolved_dir)
 
 print("Setup check, isolated demo reset, portable workspace transfer, and unified Restore lab passed.")

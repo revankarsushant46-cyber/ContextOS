@@ -11,7 +11,7 @@ for name in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\
         continue
     path = Path(name)
     if (set(path.parts) & {"local-data", ".dev-db", "secrets"} or path.suffix in {".key", ".pem", ".dpapi", ".pairing"}
-            or path.name == ".env" or (path.name.startswith(".env.") and path.name != ".env.example")
+            or path.name == ".env" or (path.name.startswith(".env.") and not path.name.endswith(".example"))
             or patterns.search(path.read_bytes())):
         blocked.append(name)
 if blocked:

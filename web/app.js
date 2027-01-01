@@ -8,7 +8,8 @@ const desktopOnly = new Set(['add', 'edit', 'new-project', 'undo', 'redo', 'sett
 const notifications = document.querySelector('#notifications');
 const state = { projects: [], workspaceId: '', tab: 'workspace', picks: new Map(),
   runs: new Map(), jobs: new Map(), collapsed: new Set(), queries: new Map(), connected: true,
-  activity: new Map(), activityPicks: new Map(), timelines: new Map(), preview: null, dialogTrigger: null };
+  activity: new Map(), activityPicks: new Map(), timelines: new Map(), preview: null, dialogTrigger: null,
+  sidePage: null, sideCleanup: null };
 
 const icons = {
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -206,8 +207,14 @@ function setState(payload) {
 }
 
 function sidebar() {
+  const labActive = state.sidePage?.kind === 'lab';
+  const vaultActive = state.sidePage?.kind === 'vault';
   return `<aside class="sidebar" aria-label="Workspaces">
-    <div class="brand"><img src="/favicon.svg" alt=""><strong>ContextOS</strong></div>
+    <div class="brand">
+      <img class="brand-logo logo-light" src="/logo-light.png" alt="ContextOS">
+      <img class="brand-logo logo-dark" src="/logo-dark.png" alt="ContextOS">
+      <strong>Context<span class="brand-os">OS</span></strong>
+    </div>
     <div class="workspace-picker"><select id="workspace-picker" aria-label="Switch workspace">${state.projects.map(item =>
       `<option value="${item.id}" ${state.workspaceId === item.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select></div>
     <div class="sidebar-heading"><span class="eyebrow">Workspaces</span>${iconAction('new-project', 'New workspace', 'plus')}</div>
@@ -218,8 +225,87 @@ function sidebar() {
         <span class="workspace-icon">${escapeHtml(initials)}</span><span><strong>${escapeHtml(item.name)}</strong><small>${count(item.snapshots.length, 'snapshot')}</small></span>
       </button>`;
     }).join('')}</div>
-    <div class="sidebar-tail">${demoMode ? '' : action('protection', protectionLabel(), 'lock', 'flat')}${action('structures', 'Data structures', 'tree', 'flat')}</div>
+    <div class="sidebar-tail">
+      ${action('restore-lab', 'Restore lab', 'heap', `flat${labActive ? ' nav-active' : ''}`, `aria-pressed="${labActive}"`)}
+      ${demoMode ? '' : action('open-recovery', 'Offline recovery', 'lock', `flat${vaultActive ? ' nav-active' : ''}`, `aria-pressed="${vaultActive}"`)}
+      ${demoMode ? '' : action('protection', protectionLabel(), 'lock', 'flat') + action('setup-check', 'Setup & demo', 'zap', 'flat')}
+      ${action('structures', 'Data structures', 'tree', 'flat')}
+    </div>
   </aside>`;
+}
+
+function openSidePage(kind, full = false) {
+  if (dialog.open) dialog.close();
+  const prevWidth = state.sidePage?.widthPct || 58;
+  state.sidePage = { kind, full, widthPct: prevWidth };
+  render();
+  const stage = app.querySelector('.workspace-stage');
+  if (stage && !reducedMotion.matches) {
+    requestAnimationFrame(() => stage.classList.add('side-ready'));
+  } else {
+    stage?.classList.add('side-ready');
+  }
+}
+
+function closeSidePage() {
+  state.sideCleanup?.();
+  state.sideCleanup = null;
+  state.sidePage = null;
+  render();
+}
+
+function bindSideResizer() {
+  const handle = app.querySelector('.pane-resizer');
+  const stage = app.querySelector('.workspace-stage');
+  if (!handle || !stage || !state.sidePage) return;
+  const MIN_MAIN_PX = 460;
+  const MIN_SIDE_PX = 360;
+  const clampWidth = rawPct => {
+    const width = stage.getBoundingClientRect().width;
+    if (width <= MIN_MAIN_PX + MIN_SIDE_PX) return 50;
+    const minPct = (MIN_SIDE_PX / width) * 100;
+    const maxPct = Math.min(64, ((width - MIN_MAIN_PX) / width) * 100);
+    return Math.max(minPct, Math.min(maxPct, rawPct));
+  };
+  let dragging = false;
+  if (!state.sidePage.full) {
+    state.sidePage.widthPct = clampWidth(state.sidePage.widthPct);
+    stage.style.setProperty('--side-width', `${state.sidePage.widthPct}%`);
+  }
+  handle.addEventListener('pointerdown', event => {
+    if (state.sidePage.full) return;
+    dragging = true;
+    handle.setPointerCapture(event.pointerId);
+    stage.classList.add('resizing');
+    event.preventDefault();
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!dragging || !state.sidePage) return;
+    const rect = stage.getBoundingClientRect();
+    const rawPct = ((rect.right - event.clientX) / Math.max(1, rect.width)) * 100;
+    const clamped = clampWidth(rawPct);
+    state.sidePage.widthPct = clamped;
+    stage.style.setProperty('--side-width', `${clamped}%`);
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList.remove('resizing');
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  const onResize = () => {
+    if (!state.sidePage || state.sidePage.full || !stage.isConnected) return;
+    const next = clampWidth(state.sidePage.widthPct);
+    state.sidePage.widthPct = next;
+    stage.style.setProperty('--side-width', `${next}%`);
+  };
+  window.addEventListener('resize', onResize);
+  const prevCleanup = state.sideCleanup;
+  state.sideCleanup = () => {
+    window.removeEventListener('resize', onResize);
+    prevCleanup?.();
+  };
 }
 
 function isPackagedApp(item) {
@@ -611,7 +697,26 @@ function render() {
   const tab = (name, label, symbol) => `<button class="tab${activeTab === name ? ' active' : ''}" type="button" data-action="tab" data-tab="${name}" aria-pressed="${activeTab === name}">${icon(symbol, 'small')}${label}</button>`;
   app.className = '';
   app.setAttribute('aria-busy', 'false');
-  app.innerHTML = `<div class="shell">${sidebar()}<main class="main" id="main-content" tabindex="-1">
+  state.sideCleanup?.();
+  state.sideCleanup = null;
+  const side = state.sidePage;
+  const stageClass = side ? `workspace-stage side-open${side.full ? ' side-full' : ''}` : 'workspace-stage';
+  const stageStyle = side && !side.full ? ` style="--side-width: ${side.widthPct}%"` : '';
+  const sideTitle = side?.kind === 'lab' ? 'Restore lab' : 'Offline recovery';
+  const sideHtml = side ? `
+    <div class="pane-resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" title="Drag to resize"></div>
+    <section class="side-page" aria-label="${sideTitle}" data-side-kind="${side.kind}">
+      <header class="side-page-header">
+        ${action('close-side-page', 'Back', 'back', 'flat')}
+        <h2>${sideTitle}</h2>
+        <div class="side-page-tools">
+          ${action('toggle-side-full', side.full ? 'Split view' : 'Expand full', 'monitor', 'flat')}
+        </div>
+      </header>
+      <div class="side-page-body" id="side-page-body"></div>
+    </section>` : '';
+
+  app.innerHTML = `<div class="shell">${sidebar()}<div class="${stageClass}"${stageStyle}><main class="main" id="main-content" tabindex="-1">
       <header class="header"><span class="breadcrumb">${icon('folder', 'small')}<span>Workspaces</span><span class="crumb-sep" aria-hidden="true">/</span><strong>${escapeHtml(item.name)}</strong></span>
         <div class="header-tools"><span id="helper-status" class="connection${state.connected ? '' : ' offline'}" role="status">${helperStatus()}</span>${action('theme', '', 'moon', 'flat theme-button')}</div>
       </header>
@@ -629,11 +734,21 @@ function render() {
         <aside class="rail" aria-label="Snapshot controls">${snapshotsPanel(item)}${restorePanel(item)}</aside>
       </div>
       <footer class="local-note">${icon('lock', 'small')} <span>${demoMode ? 'Sample workspaces for the public demo.' : 'Workspace data is stored on this device.'}</span></footer>
-    </main></div>`;
+    </main>${sideHtml}</div></div>`;
   refreshResourceFilter(item);
   refreshTimeline(item);
   enhanceSelects(app);
   syncThemeButton();
+  if (side) {
+    const body = app.querySelector('#side-page-body');
+    if (side.kind === 'lab') {
+      state.sideCleanup = mountRestoreLab(body, item);
+    } else if (side.kind === 'vault') {
+      mountVaultPanel(body, item);
+    }
+    bindSideResizer();
+    requestAnimationFrame(() => app.querySelector('.workspace-stage')?.classList.add('side-ready'));
+  }
 }
 
 function openDialog(title, body, footer = '') {
@@ -673,7 +788,8 @@ function submitForm(form, handler) {
 function showNewProject() {
   const form = openDialog('New workspace', `
     <label class="field">Name<input name="name" required maxlength="60" placeholder="e.g. Algorithms lab" autofocus></label>
-    <label class="field">Description <small>Optional</small><input name="description" maxlength="140"></label>`, (demoMode ? '' : action('transfer-in', 'Import offline copies', 'folder', 'flat')) + formButtons('Create workspace'));
+    <label class="field">Description <small>Optional</small><input name="description" maxlength="140"></label>`, (demoMode ? '' : action('import-ws', 'Import workspace', 'save', 'flat') + action('transfer-in', 'Import offline copies', 'folder', 'flat')) + formButtons('Create workspace'));
+  form.querySelector('[data-action="import-ws"]')?.addEventListener('click', () => showImportWorkspace(workspace()));
   form.querySelector('[data-action="transfer-in"]')?.addEventListener('click', () => transferDialog(workspace()));
   submitForm(form, async fields => {
     const response = await api('new-project', fields);
@@ -801,7 +917,7 @@ async function watchSave(item, id) {
 }
 
 function showStructures() {
-  openDialog('Data structures in ContextOS', `${workspace().snapshots.length ? `<div class="lab-entry">${action('restore-lab', 'Restore lab', 'heap')}<span>Trace a snapshot lookup and step through the max heap.</span></div>` : ''}
+  openDialog('Data structures in ContextOS', `<div class="lab-entry">${action('restore-lab', 'Restore lab', 'heap')}<span>Walk through the live tree, hash table, stacks, FIFO queue, AVL path and max heap.</span></div>
     <dl class="structure-details">
     <dt>General tree</dt><dd>Groups each workspace into Code, Browser, Documents, and Apps.</dd>
     <dt>AVL tree</dt><dd>Indexes snapshots by timestamp. Time Machine reports how many nodes each lookup visited.</dd>
@@ -818,15 +934,19 @@ function showSettings(item) {
   const prefs = item.settings;
   const providers = [['rules', 'Activity rules'], ['ollama', 'Local Ollama'], ['nvidia', 'NVIDIA API']];
   const backupChoices = demoMode ? [] : archiveFiles(resources(item));
+  const folderChoices = demoMode ? [] : resources(item).filter(r => ['editor', 'explorer'].includes(r.kind));
   const form = openDialog('Smart saves', `
     <label class="check-field"><input type="checkbox" name="track" ${prefs.track ? 'checked' : ''}> <span><strong>Track focused time for saved resources</strong><small>Records focus sessions on this PC. It skips private tabs and ignores typing and page contents.</small></span></label>
-    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Save after workspace edits, file changes or tracked activity. Webpage copies require a manual save.</small></span></label>
-    ${backupChoices.length ? `<section class="vault-choice" id="auto-files" ${prefs.auto ? '' : 'hidden'}>
-      <h3>${icon('lock', 'small')} Back up files offline <small>Optional</small></h3>
-      <p>Choose up to 20 files, 64 MiB each. Copies stay on this device. Use vault protection to encrypt them. Keep the helper running to detect changes.</p>
-      <div class="vault-files">${backupChoices.map(row => `<label class="check-field">
+    <label class="check-field"><input type="checkbox" name="auto" ${prefs.auto ? 'checked' : ''}> <span><strong>Save snapshots automatically</strong><small>Save after workspace edits, file changes, folder changes or tracked activity. Webpage copies require a manual save.</small></span></label>
+    ${(backupChoices.length || folderChoices.length) ? `<section class="vault-choice" id="auto-files" ${prefs.auto ? '' : 'hidden'}>
+      <h3>${icon('lock', 'small')} Back up files &amp; folder offline <small>Optional</small></h3>
+      <p>Choose up to 20 files (64 MiB each) and optionally one project folder. Copies stay on this device. Keep the helper running to detect changes.</p>
+      ${backupChoices.length ? `<div class="vault-files">${backupChoices.map(row => `<label class="check-field">
         <input type="checkbox" name="backup" value="${row.id}" ${prefs.backup_files?.[row.id] === row.target ? 'checked' : ''}>
-        <span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.target)}</small></span></label>`).join('')}</div>
+        <span><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.target)}</small></span></label>`).join('')}</div>` : ''}
+      ${folderChoices.length ? `<label class="field">Watch project folder<select name="backup_folder"><option value="">None</option>${folderChoices.map(row =>
+        `<option value="${row.id}" ${prefs.backup_folders?.[row.id] === row.target ? 'selected' : ''}>${escapeHtml(row.name)}</option>`).join('')}</select>
+        <small>Metadata-only change detection (skips .git, node_modules, .venv, links and secrets).</small></label>` : ''}
     </section>` : ''}
     <label class="field">Auto-save threshold in minutes<input type="number" name="minutes" min="1" max="120" required value="${prefs.minutes}"></label>
     <label class="check-field"><input type="checkbox" name="live" ${prefs.live ? 'checked' : ''}> <span><strong>Refresh suggested priorities in the background</strong><small>Checks about every 90 seconds while ContextOS is running.</small></span></label>
@@ -885,7 +1005,9 @@ function showSettings(item) {
     const selected = new Set(new FormData(form).getAll('backup'));
     const backup_files = Object.fromEntries(backupChoices.filter(r => auto.checked && selected.has(r.id))
       .map(r => [r.id, r.target]));
-    setState(await api('settings', { workspace: item.id, backup_files, track: fields.track === 'on', auto: fields.auto === 'on', live: fields.live === 'on',
+    const pickedFolder = folderChoices.find(r => auto.checked && r.id === fields.backup_folder);
+    const backup_folders = pickedFolder ? { [pickedFolder.id]: pickedFolder.target } : {};
+    setState(await api('settings', { workspace: item.id, backup_files, backup_folders, track: fields.track === 'on', auto: fields.auto === 'on', live: fields.live === 'on',
       minutes: Number(fields.minutes), model: fields.model.trim(), provider: fields.provider }));
     render();
     refreshActivity();
@@ -1023,11 +1145,15 @@ async function showCapturePicker(item, mode) {
     const refresh = row.querySelector('button');
     const badge = row.querySelector('[role="status"]');
     const detail = row.querySelector('p');
+    const results = form.querySelector(`[data-results="${source.route}"]`);
     if (refresh.disabled) return;
     refresh.disabled = true;
-    badge.textContent = 'Scanning…';
-    row.className = 'capture-empty';
+    badge.innerHTML = '<span class="capture-spinner" aria-hidden="true"></span>Scanning…';
+    row.className = 'capture-empty capture-scanning';
     detail.hidden = true;
+    if (results && !results.childElementCount) {
+      results.innerHTML = '<div class="capture-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>';
+    }
     try {
       const result = await api(source.route, input);
       if (!active()) return;
@@ -1043,12 +1169,14 @@ async function showCapturePicker(item, mode) {
       detail.hidden = Boolean(total);
     } catch (error) {
       if (!active()) return;
-      const stale = form.querySelector(`[data-results="${source.route}"]`).childElementCount > 0;
+      if (results?.querySelector('.capture-skeleton')) results.replaceChildren();
+      const stale = results && results.childElementCount > 0;
       row.className = 'capture-error';
       badge.textContent = stale ? 'Previous results' : 'Scan failed';
       detail.textContent = error.message;
       detail.hidden = false;
     } finally {
+      row.classList.remove('capture-scanning');
       refresh.disabled = false;
     }
   }
@@ -1360,15 +1488,21 @@ app.addEventListener('click', async event => {
         render();
         break;
       case 'new-project': showNewProject(); break;
+      case 'setup-check': await showSetupCheck(item); break;
       case 'structures': showStructures(); break;
-      case 'restore-lab': showRestoreLab(workspace()); break;
-      case 'theme': changeTheme(button); break;
-      case 'vault':
-        if (at) {
-          selection(item).selected = at;
+      case 'restore-lab': openSidePage('lab', true); break;
+      case 'open-recovery': openSidePage('vault', false); break;
+      case 'close-side-page': closeSidePage(); break;
+      case 'toggle-side-full':
+        if (state.sidePage) {
+          state.sidePage.full = !state.sidePage.full;
           render();
         }
-        await showVault(item);
+        break;
+      case 'theme': changeTheme(button); break;
+      case 'vault':
+        if (at) selection(item).selected = at;
+        openSidePage('vault', false);
         break;
       case 'vault-folder': await api(name, {workspace: item.id}); break;
       case 'protection': showProtection(item); break;
@@ -1552,7 +1686,7 @@ dialog.addEventListener('click', async event => {
       button.disabled = false;
     }
   }
-  if (button?.dataset.action === 'restore-lab') showRestoreLab(workspace());
+  if (button?.dataset.action === 'restore-lab') openSidePage('lab', true);
   if (button?.dataset.action === 'close') dialog.close();
   if (button?.dataset.action === 'manual-import') { delete dialog.dataset.mode; showImport(workspace()); }
   if (['choose-document', 'check-viewer'].includes(button?.dataset.action)) {

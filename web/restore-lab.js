@@ -1,49 +1,125 @@
 'use strict';
 
-// Each frame is the top of the helper's heap just before a pop.
-// Positions refer to the original saved order, including when priorities tie.
+// Unified live pipeline backed by /api/lab-state.
+// Renders inside the dedicated resizable right-section panel (keeping the sidebar pinned).
 function showRestoreLab(project) {
+  openSidePage('lab', true);
+}
+
+function mountRestoreLab(host, project) {
   const selected = selection(project).selected;
-  dialog.dataset.mode = 'lab';
-  const form = openDialog('Restore lab', `
-    <label class="field lab-picker">Snapshot
+  const hasSnapshots = project.snapshots.length > 0;
+  host.innerHTML = `<div class="lab-page">
+    ${hasSnapshots ? `<label class="field lab-picker">Snapshot
       <select id="lab-snapshot">${snapshotOptions(project, selected)}</select>
-    </label>
-    <div id="lab-content"></div>`);
-  const picker = form.querySelector('#lab-snapshot');
-  focusThemedSelect(picker);
-  const content = form.querySelector('#lab-content');
+    </label>` : '<p class="lab-note">No snapshots saved yet. Live tree, hash table, stacks and FIFO queue are still active below.</p>'}
+    <div id="lab-content"></div></div>`;
+  enhanceSelects(host);
+  const picker = host.querySelector('#lab-snapshot');
+  const content = host.querySelector('#lab-content');
   let request = 0;
   let stopPlayback;
 
-  async function load() {
+  async function load(candidate) {
     stopPlayback?.();
     const version = ++request;
-    const at = picker.value;
-    const current = () => version === request && dialog.open && form.isConnected;
-    content.innerHTML = '<p role="status">Looking up the snapshot…</p>';
+    const at = picker?.value || '';
+    const current = () => version === request && host.isConnected;
+    if (!candidate) content.innerHTML = '<p role="status">Reading live helper structures…</p>';
     try {
-      const trace = await api('restore-trace', { workspace: project.id, at });
+      const stateData = await api('lab-state', { workspace: project.id, at, ...(candidate ? { candidate } : {}) });
       if (!current()) return;
-      content.innerHTML = lookupPath(trace.path, project.snapshots);
-      if (!trace.frames.length) {
-        content.insertAdjacentHTML('beforeend', '<p role="status">This snapshot is empty. Choose another snapshot to trace its restore order.</p>');
+      renderPipeline(content, stateData, project, load);
+      if (stateData.avl.total_snapshots && stateData.avl.path.length) {
+        content.insertAdjacentHTML('beforeend', lookupPath(stateData.avl.path, project.snapshots, stateData.avl.tree_height));
+      }
+      if (!stateData.heap.frames.length) {
+        content.insertAdjacentHTML('beforeend', '<p role="status" class="lab-note">Save a non-empty snapshot to trace AVL lookup and max-heap removals.</p>');
         return;
       }
-      stopPlayback = mountHeapReplay(content, trace);
+      stopPlayback = mountHeapReplay(content, stateData.heap);
     } catch (error) {
       if (!current()) return;
       content.innerHTML = `<p role="alert">${escapeHtml(error.message)}</p>${action('retry-trace', 'Retry', 'redo')}`;
-      content.querySelector('button').addEventListener('click', load);
+      content.querySelector('button').addEventListener('click', () => load());
     }
   }
 
-  picker.addEventListener('change', load);
-  dialog.addEventListener('close', () => stopPlayback?.(), { once: true });
+  picker?.addEventListener('change', () => load());
   load();
+  return () => stopPlayback?.();
 }
 
-function lookupPath(path, snapshots) {
+function renderPipeline(content, data, project, reload) {
+  const groups = data.tree.children.map(group =>
+    `<li><strong>${escapeHtml(group.name)}</strong><span>${group.children.length}</span></li>`).join('');
+  const undoTop = data.stacks.undo.map(f => `<li>#${f.depth} · ${count(f.count, 'item')}</li>`).join('') || '<li>Empty</li>';
+  const redoTop = data.stacks.redo.map(f => `<li>#${f.depth} · ${count(f.count, 'item')}</li>`).join('') || '<li>Empty</li>';
+  const pendingJobs = data.fifo.pending.map(j => `<li>${escapeHtml(j.name || 'Save')} · queued</li>`).join('');
+  const recentJobs = data.fifo.recent.map(j =>
+    `<li>${escapeHtml(j.name || 'Save')} · ${escapeHtml(j.reused ? 'Reused' : j.status)}</li>`).join('');
+  const queueHtml = (pendingJobs + recentJobs) || '<li>Queue idle</li>';
+  const dup = data.hash_table.check;
+  const dupMessage = dup?.error
+    ? `<small class="lab-dup-result error">${escapeHtml(dup.error)}</small>`
+    : dup
+      ? `<small class="lab-dup-result ${dup.duplicate ? 'error' : 'ok'}">${dup.duplicate ? 'Duplicate blocked' : 'Unique key'} · <code>${escapeHtml(dup.key)}</code></small>`
+      : '';
+  const sampleTarget = project.tree.children.flatMap(g => g.children)[0]?.target || '';
+  const sampleKind = project.tree.children.flatMap(g => g.children)[0]?.kind || 'tab';
+
+  content.innerHTML = `
+    <details class="lab-pipeline" open>
+      <summary>${icon('layers', 'small')}Live workspace pipeline
+        <span>Tree · Hash · Stacks · FIFO</span>${icon('chevron', 'small')}</summary>
+      <div class="lab-pipeline-grid">
+        <article class="lab-stage-card">
+          <h4>General tree</h4>
+          <ul class="lab-mini-list">${groups}</ul>
+        </article>
+        <article class="lab-stage-card">
+          <h4>Two stacks</h4>
+          <div class="lab-stacks-pair">
+            <div><strong>Undo (${data.stacks.undo_depth})</strong><ul class="lab-mini-list">${undoTop}</ul></div>
+            <div><strong>Redo (${data.stacks.redo_depth})</strong><ul class="lab-mini-list">${redoTop}</ul></div>
+          </div>
+        </article>
+        <article class="lab-stage-card">
+          <h4>FIFO queue</h4>
+          <ul class="lab-mini-list">${queueHtml}</ul>
+        </article>
+        <article class="lab-stage-card lab-stage-wide">
+          <div class="lab-stage-head">
+            <h4>Hash table</h4>
+            <span>${count(data.hash_table.count, 'resource key')} · ${count(data.hash_table.vault_unique, 'vault blob')}</span>
+          </div>
+          <div class="lab-dup-row">
+            <label class="field">Type
+              <select id="lab-dup-kind" aria-label="Candidate type">
+                ${[['tab', 'Tab'], ['editor', 'Editor'], ['editor-file', 'Editor file'], ['pdf', 'PDF'], ['document', 'Document'], ['terminal', 'Terminal'], ['explorer', 'Folder'], ['application', 'App']]
+                  .map(([value, label]) => `<option value="${value}"${sampleKind === value ? ' selected' : ''}>${label}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">URL or path
+              <input id="lab-dup-target" type="text" value="${escapeHtml(sampleTarget)}" placeholder="URL or path to test">
+            </label>
+            <button type="button" class="button" id="lab-dup-check">Check</button>
+          </div>
+          ${dupMessage}
+        </article>
+      </div>
+    </details>`;
+
+  enhanceSelects(content);
+
+  content.querySelector('#lab-dup-check')?.addEventListener('click', () => {
+    const kind = content.querySelector('#lab-dup-kind').value;
+    const target = content.querySelector('#lab-dup-target').value;
+    reload({ kind, name: 'Duplicate probe', target });
+  });
+}
+
+function lookupPath(path, snapshots, treeHeight) {
   const names = new Map(snapshots.map(saved => [saved.at, saved.name]));
   const steps = path.map((at, i) => {
     const next = path[i + 1];
@@ -53,8 +129,9 @@ function lookupPath(path, snapshots) {
       <time datetime="${escapeHtml(at)}">${escapeHtml(timelineDate.format(new Date(at)))} · ${escapeHtml(sessionClock.format(new Date(at)))}</time></span>
       ${next ? `<span class="lookup-direction">${direction} ${icon('arrow', 'small')}</span>` : icon('status', 'small')}</li>`;
   });
+  const heightLabel = Number.isInteger(treeHeight) ? ` · height ${treeHeight}` : '';
   return `<details class="lab-path" open><summary>${icon('tree', 'small')}AVL lookup
-    <span>${count(path.length, 'node')} visited</span>${icon('chevron', 'small')}</summary>
+    <span>${count(path.length, 'node')} visited${heightLabel}</span>${icon('chevron', 'small')}</summary>
     <ol>${steps.join('')}</ol></details>`;
 }
 

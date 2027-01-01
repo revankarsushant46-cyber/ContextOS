@@ -62,25 +62,54 @@ function vaultSummary(data) {
 }
 
 async function showVault(project) {
+  openSidePage('vault', false);
+}
+
+async function mountVaultPanel(host, project) {
   const at = selection(project).selected;
-  const snapshot = project.snapshots.find(r => r.at === at);
-  const request = { workspace: project.id, at };
-  let data = await api('vault', request);
-  if (state.workspaceId !== project.id || selection(project).selected !== at) return;
-  dialog.dataset.mode = 'vault';
-  const form = openDialog('Offline recovery', `<div class="vault-heading"><div><strong>${escapeHtml(snapshot.name)}</strong>
-      <small>${localDate(at)} · ${count(snapshot.offline || 0, 'offline copy', 'offline copies')}</small></div>
+  if (!at) {
+    host.innerHTML = `<div class="portable-summary"><strong>No snapshots saved yet</strong>
+      <small>Save a snapshot with offline files or a project folder selected to use Offline recovery.</small></div>
+      <div class="button-group">${action('vault-health-inline', 'Vault health', 'lock')}${action('vault-search-inline', 'Offline search', 'eye')}${action('vault-ssd-inline', 'SSD backup', 'folder')}</div>`;
+    host.querySelector('[data-action="vault-health-inline"]')?.addEventListener('click', () => showVaultHealth(project));
+    host.querySelector('[data-action="vault-search-inline"]')?.addEventListener('click', () => showOfflineSearch(project));
+    host.querySelector('[data-action="vault-ssd-inline"]')?.addEventListener('click', () => showSsdRecovery(project));
+    return;
+  }
+  const snapshot = project.snapshots.find(r => r.at === at) || project.snapshots[0];
+  const request = { workspace: project.id, at: snapshot.at };
+  host.innerHTML = '<p role="status">Loading offline copies…</p>';
+  let data;
+  try {
+    data = await api('vault', request);
+  } catch (error) {
+    if (host.isConnected) host.innerHTML = `<p class="form-error" role="alert">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  if (!host.isConnected || state.workspaceId !== project.id) return;
+  host.innerHTML = `<div class="vault-page">
+    <div class="vault-heading"><div><strong>${escapeHtml(snapshot.name)}</strong>
+      <small>${localDate(snapshot.at)} · ${count(snapshot.offline || 0, 'offline copy', 'offline copies')}</small></div>
       <button id="vault-pin" type="button" class="button flat" data-action="vault-pin"
         aria-pressed="${data.pinned}" aria-label="Pin previews">${icon('lock', 'small')}<span aria-live="polite"></span></button></div>
     <p>Recover saved versions to a new folder and open them in priority order. Other local items use their original paths. Websites without copies are skipped.</p>
     <p>Teleport offline also replaces the working copy with this snapshot. Undo restores the previous list.</p>
-    <ol class="vault-list">${data.rows.map(vaultRow).join('')}</ol><p id="vault-feedback" role="status" hidden></p>
-    <div class="button-group">${state.protection?.locked ? action('vault-unlock', 'Unlock vault', 'lock') :
-      snapshot.offline ? action('vault-transfer', 'Export offline copies', 'folder', 'flat') : ''}</div>
-    <div id="vault-stats">${vaultSummary(data)}</div>`,
-    action('vault-folder','Recovered files','folder') +
-    action('vault-teleport','Teleport offline','zap','',disabled(anyRestoreRunning())) +
-    action('vault-go','Recover offline','play','primary',disabled(anyRestoreRunning())));
+    <div class="button-group vault-primary-actions">
+      ${action('vault-folder','Recovered files','folder')}
+      ${action('vault-teleport','Teleport offline','zap','',disabled(anyRestoreRunning()))}
+      ${action('vault-go','Recover offline','play','primary',disabled(anyRestoreRunning()))}
+    </div>
+    <ol class="vault-list">${data.rows.map(vaultRow).join('')}</ol>
+    <p id="vault-feedback" role="status" hidden></p>
+    <div class="button-group">
+      ${state.protection?.locked ? action('vault-unlock', 'Unlock vault', 'lock') :
+        snapshot.offline ? action('vault-transfer', 'Export offline copies', 'folder', 'flat') : ''}
+      ${action('vault-search-inline', 'Offline search', 'eye', 'flat')}
+      ${action('vault-health-inline', 'Vault health', 'lock', 'flat')}
+      ${action('vault-ssd-inline', 'SSD backup', 'folder', 'flat')}
+    </div>
+    <div id="vault-stats">${vaultSummary(data)}</div></div>`;
+  const form = host.querySelector('.vault-page');
   const pin = form.querySelector('#vault-pin');
   const updatePin = () => {
     pin.setAttribute('aria-pressed', String(data.pinned));
@@ -89,11 +118,13 @@ async function showVault(project) {
   };
   updatePin();
   const feedback = form.querySelector('#vault-feedback');
-  form.addEventListener('submit', e => e.preventDefault());
   form.addEventListener('click', async event => {
     const button = event.target.closest('button[data-action^="vault-"]');
     if (!button || button.disabled) return;
     const { action: name, id, role } = button.dataset;
+    if (name === 'vault-search-inline') return showOfflineSearch(project);
+    if (name === 'vault-health-inline') return showVaultHealth(project);
+    if (name === 'vault-ssd-inline') return showSsdRecovery(project);
     if (form.hasAttribute('aria-busy')) return;
     form.setAttribute('aria-busy', 'true');
     if (button !== pin) {
@@ -102,7 +133,7 @@ async function showVault(project) {
     }
     try {
       if (name === 'vault-history') return await showVersions(project, id, data.rows.find(row => row.id === id).name);
-      if (name === 'vault-transfer') return transferDialog(project, at);
+      if (name === 'vault-transfer') return transferDialog(project, snapshot.at);
       if (name === 'vault-unlock') return showProtection(project);
       if (button === pin) {
         data = await api(name, { ...request, pinned: !data.pinned });
@@ -113,18 +144,20 @@ async function showVault(project) {
         const result = await api('teleport', { ...request, offline: true });
         setState(result.state);
         selection(workspace()).selected = result.at;
-        if (form.isConnected) dialog.close();
+        state.sidePage = null;
+        render();
         await followRestore(workspace(), result.run, false);
         return;
       }
       if (name === 'vault-go') {
         const run = await api('restore', { ...request, offline: true });
-        if (form.isConnected) dialog.close();
+        state.sidePage = null;
+        render();
         await followRestore(project, run, false);
         return;
       }
       if (name === 'vault-folder') {
-        await api(name,request);
+        await api(name, request);
         return;
       }
       if (name === 'vault-copy') {
@@ -223,22 +256,61 @@ async function showVersions(item, id, name) {
   const request = {workspace: item.id, id};
   const data = await api('vault-history', request);
   const form = openDialog('Version history', `<div class="repair-original"><strong>${escapeHtml(name)}</strong>
-    <small>Newest first. Save a separate copy without changing the original.</small></div>
+    <small>Newest first. Save a separate copy or compare changes against the previous version.</small></div>
     ${data.members.length ? `<label class="field">File inside project<select name="member"><option value="">Entire folder</option>${data.members.map(m =>
       `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('')}</select></label>` : ''}
-    <ol class="vault-list" id="versions"></ol><p id="version-result" role="status"></p>`,
+    <ol class="vault-list" id="versions"></ol><div id="version-diff-box"></div><p id="version-result" role="status"></p>`,
     action('back-to-vault', 'Offline recovery', 'lock'));
+  if (typeof enhanceSelects === 'function') enhanceSelects(form);
   const list = form.querySelector('#versions');
+  const diffBox = form.querySelector('#version-diff-box');
   const note = form.querySelector('#version-result');
+  function renderDiff(diff) {
+    if (diff.same) {
+      diffBox.innerHTML = '<div class="version-diff"><div class="version-diff-head"><strong>No changes detected</strong><span>Identical content</span></div></div>';
+      return;
+    }
+    if (diff.kind === 'tree') {
+      const items = [
+        ...diff.added_files.map(p => `<li class="diff-add"><span>+ ${escapeHtml(p)}</span><span>Added</span></li>`),
+        ...diff.changed_files.map(p => `<li class="diff-meta"><span>~ ${escapeHtml(p)}</span><span>Modified</span></li>`),
+        ...diff.removed_files.map(p => `<li class="diff-del"><span>- ${escapeHtml(p)}</span><span>Removed</span></li>`),
+      ].join('') || '<li class="diff-meta"><span>No file list changes</span></li>';
+      diffBox.innerHTML = `<div class="version-diff"><div class="version-diff-head"><strong>Folder diff</strong><span>${diff.unchanged_count} unchanged</span></div><ul class="version-diff-list">${items}</ul></div>`;
+      return;
+    }
+    if (diff.kind === 'binary') {
+      diffBox.innerHTML = `<div class="version-diff"><div class="version-diff-head"><strong>Binary file changed</strong><span>${vaultBytes(diff.older_size)} → ${vaultBytes(diff.newer_size)}</span></div></div>`;
+      return;
+    }
+    const rows = diff.lines.map(line => {
+      const cls = line.startsWith('+') && !line.startsWith('+++') ? 'diff-add'
+        : line.startsWith('-') && !line.startsWith('---') ? 'diff-del'
+        : line.startsWith('@@') || line.startsWith('---') || line.startsWith('+++') ? 'diff-meta' : '';
+      return `<span class="diff-line ${cls}">${escapeHtml(line)}</span>`;
+    }).join('');
+    diffBox.innerHTML = `<div class="version-diff"><div class="version-diff-head"><strong>${escapeHtml(diff.member || name)}</strong><span>+${diff.added} / −${diff.removed}${diff.truncated ? ' · truncated' : ''}</span></div><pre>${rows}</pre></div>`;
+  }
   function draw(rows, member) {
+    diffBox.replaceChildren();
     list.innerHTML = rows.map((row, i) => `<li>${icon('clock', 'small')}<div><strong>${escapeHtml(row.name)}</strong>
       <small>${localDate(row.at)} · ${vaultBytes(row.size)}${row.same ? ' · Same as above' : ''}</small></div>
-      ${action('version-save', 'Save copy', 'save', 'flat', `data-index="${i}"`)}</li>`).join('');
-    list.querySelectorAll('button').forEach(button => button.onclick = async () => {
+      <div class="vault-formats">${i < rows.length - 1 && !rows[i + 1].same ? action('version-diff', 'Diff', 'diff', 'flat', `data-index="${i}"`) : ''}${action('version-save', 'Save copy', 'save', 'flat', `data-index="${i}"`)}</div></li>`).join('');
+    list.querySelectorAll('[data-action="version-save"]').forEach(button => button.onclick = async () => {
       button.disabled = true;
       try {
         const result = await api('vault-copy', {...request, member, role:'copy', at:rows[button.dataset.index].at});
         note.textContent = 'Saved a separate copy at ' + result.path;
+      } catch (err) { note.textContent = err.message; }
+      finally { button.disabled = false; }
+    });
+    list.querySelectorAll('[data-action="version-diff"]').forEach(button => button.onclick = async () => {
+      const idx = Number(button.dataset.index);
+      button.disabled = true;
+      note.textContent = '';
+      try {
+        const diff = await api('vault-diff', { ...request, member, from_at: rows[idx + 1].at, to_at: rows[idx].at });
+        renderDiff(diff);
       } catch (err) { note.textContent = err.message; }
       finally { button.disabled = false; }
     });
@@ -247,6 +319,7 @@ async function showVersions(item, id, name) {
   form.elements.member?.addEventListener('change', async event => {
     const member = event.target.value;
     list.replaceChildren();
+    diffBox.replaceChildren();
     note.textContent = '';
     try {
       const result = await api('vault-history', {...request, member});

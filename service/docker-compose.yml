@@ -1,0 +1,33 @@
+# Optional Docker Compose setup for local PostgreSQL 17 development.
+# Respects service/database.py loopback-only rules for CONTEXTOS_ENV=dev.
+# Usage:
+#   Copy-Item service/.env.dev.example service/.env.dev
+#   # Fill in generated 24+ char passwords in service/.env.dev
+#   docker compose -f service/docker-compose.yml --env-file service/.env.dev up -d
+#   python service/manage.py migrate   # (with env vars loaded from service/.env.dev)
+#   python service/manage.py issue --out service/.dev-db/dev.key
+#   python service/api.py
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: contextos-dev-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: contextos_dev
+      POSTGRES_USER: ${DB_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Set DB_ADMIN_PASSWORD (min 24 chars) in .env.dev}
+    ports:
+      - "127.0.0.1:${DB_PORT:-55432}:5432"
+    volumes:
+      - contextos_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_ADMIN_USER:-postgres} -d contextos_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  contextos_dev_pgdata:

@@ -197,18 +197,19 @@ class WindowsDesktop:
                     pass
             return len(windows) < 50
 
-        if not self.user.EnumWindows(visit, 0) and len(windows) < 50:
-            raise OSError("Windows could not enumerate the desktop")
+        enum_ok = bool(self.user.EnumWindows(visit, 0))
         if not windows and not suggestions:
             # A background helper thread can be on a desktop other than the one receiving input.
             desktop = self.user.OpenInputDesktop(0, False, 0x0001)
             if desktop:
                 try:
-                    self.user.EnumDesktopWindows(desktop, visit, 0)
+                    enum_ok = bool(self.user.EnumDesktopWindows(desktop, visit, 0)) or enum_ok
                 finally:
                     self.user.CloseDesktop(desktop)
-            elif not visible_titles:
+            elif not enum_ok and not visible_titles:
                 raise OSError("The helper cannot see your Windows desktop. Stop it and run Start ContextOS.cmd from File Explorer on the laptop with the open apps.")
+        if not enum_ok and not windows and not suggestions:
+            raise OSError("Windows could not enumerate the desktop")
         if suggestions:
             confirmed = {os.path.normcase(item["path"]) for item in windows}
             windows.extend(item for key, item in suggestions.items() if key not in confirmed)

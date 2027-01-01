@@ -34,7 +34,12 @@ jobs:
         run: |
           node --check web/app.js
           node --check web/vault.js
+          node --check web/portable.js
+          node --check web/restore-lab.js
           node --check vs-code-capture/extension.js
+          python -B tests/verify_portable.py
+          python -B tests/verify_cli_tray.py
+          python -B tests/verify_recovery_tools.py
           python -B tests/verify_projects.py
           python -B tests/verify_http_boundary.py
           python -B tests/verify_contextos_nvidia.py

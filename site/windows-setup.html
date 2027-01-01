@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows Setup Guide — ContextOS</title>
+  <link rel="icon" href="logo-dark.png" type="image/png">
+  <style>
+    :root { --bg:#000; --panel:#0d0f12; --inset:#15181d; --line:#23272e; --text:#f7f7f8; --soft:#d7dce4; --muted:#98a0ad; --accent:#64c5ea; --accent-dark:#04131c; --forest:#93cce3; }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--bg); }
+    body { margin: 0; min-height: 100vh; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.62; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .shell { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 100vh; width: 100%; }
+    aside {
+      position: sticky; top: 0; height: 100dvh; overflow-y: auto;
+      background: #07080a; border-right: 1px solid var(--line);
+      padding: 24px 18px; display: flex; flex-direction: column; gap: 18px;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); text-decoration: none; }
+    .brand img { width: 26px; height: 26px; border: 0; background: transparent; }
+    .brand span.os { color: var(--accent); }
+    .toc-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding-inline: 10px; }
+    .toc { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .toc a {
+      display: block; padding: 8px 11px; border-radius: 8px; color: var(--muted); font-size: 13.5px;
+      border: 1px solid transparent; transition: background .14s ease, color .14s ease, border-color .14s ease;
+    }
+    .toc a:hover { background: var(--inset); color: var(--text); border-color: var(--line); text-decoration: none; }
+    .toc a.active { background: rgba(100,197,234,.12); color: var(--accent); border-color: rgba(100,197,234,.35); }
+    .aside-foot { margin-top: auto; display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 14px; border-radius: 9px; font-size: 13px; font-weight: 650; border: 1px solid var(--line); background: var(--inset); color: var(--text); text-decoration: none; }
+    .btn:hover { border-color: var(--muted); text-decoration: none; }
+    .btn.primary { background: var(--accent); color: var(--accent-dark); border-color: var(--accent); }
+    main { width: 100%; padding: clamp(28px, 4vw, 56px) clamp(24px, 4vw, 64px) 72px; }
+    header.page-head { border-bottom: 1px solid var(--line); padding-bottom: 24px; margin-bottom: 34px; }
+    .eyebrow { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: var(--accent); margin-bottom: 8px; }
+    h1 { font-size: clamp(2rem, 3.6vw, 3rem); letter-spacing: -0.035em; margin: 0 0 10px; line-height: 1.1; }
+    header.page-head p { margin: 0; color: var(--muted); max-width: 74ch; }
+    section { padding: 28px 0; border-bottom: 1px solid #16191f; scroll-margin-top: 24px; }
+    section:last-of-type { border-bottom: 0; }
+    h2 { font-size: 22px; margin: 0 0 10px; letter-spacing: -0.02em; }
+    p, li { color: var(--soft); max-width: 82ch; }
+    ol, ul { padding-left: 20px; display: grid; gap: 8px; }
+    pre { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--forest); max-width: 82ch; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: var(--forest); }
+    .note { padding: 14px 16px; border-radius: 10px; background: var(--panel); border: 1px solid rgba(100,197,234,.35); max-width: 82ch; font-size: 14px; color: var(--soft); }
+    @media (max-width: 840px) {
+      .shell { grid-template-columns: 1fr; }
+      aside { position: relative; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside aria-label="Windows Setup Guide sections">
+      <a class="brand" href="index.html"><img src="logo-dark.png" alt=""><span>Context<span class="os">OS</span></span></a>
+      <div class="toc-label">Windows Setup Guide</div>
+      <ul class="toc">
+        <li><a href="#requirements">1. Requirements</a></li>
+        <li><a href="#install">2. Download &amp; Extract</a></li>
+        <li><a href="#launch">3. Launch &amp; Tray Mode</a></li>
+        <li><a href="#extensions">4. Browser &amp; VS Code Pairing</a></li>
+        <li><a href="#offline">5. Offline Recovery &amp; Search</a></li>
+        <li><a href="#ssd">6. SSD Backup &amp; Verify</a></li>
+        <li><a href="#cli">7. CLI &amp; Source Checkout</a></li>
+        <li><a href="#troubleshooting">8. Troubleshooting</a></li>
+      </ul>
+      <div class="aside-foot">
+        <a class="btn primary" href="https://github.com/revankarsushant46-cyber/ContextOS/releases/download/v2.1.0-beta.1/ContextOS-Windows-x64.zip">Download Windows ZIP</a>
+        <a class="btn" href="mac-setup.html">Mac Setup Guide</a>
+        <a class="btn" href="index.html">← Back to ContextOS</a>
+      </div>
+    </aside>
+
+    <main>
+      <header class="page-head">
+        <div class="eyebrow">Documentation · Windows 10 / 11 (x64)</div>
+        <h1>Windows Setup Guide</h1>
+        <p>Complete step-by-step setup for installing ContextOS, running the silent system tray daemon with <code>Ctrl+Alt+K</code>, pairing extensions, and verifying offline SSD backups.</p>
+      </header>
+
+      <section id="requirements">
+        <h2>1. Requirements</h2>
+        <ul>
+          <li><strong>Windows 10 or Windows 11 (64-bit)</strong> on a regular interactive desktop session.</li>
+          <li><strong>No Python install needed</strong> if you use the portable ZIP (Python, Playwright, and vault encryption dependencies are bundled).</li>
+          <li><strong>Source checkout only:</strong> Python 3.11+ on <code>PATH</code>.</li>
+          <li><strong>Optional apps:</strong> VS Code (editor &amp; cursor restore), Chrome/Edge/Brave/Firefox (tab capture &amp; offline page PDFs), Windows Terminal (<code>wt.exe</code>, falls back to <code>cmd.exe</code>).</li>
+        </ul>
+      </section>
+
+      <section id="install">
+        <h2>2. Download &amp; Extract</h2>
+        <ol>
+          <li>Download <code>ContextOS-Windows-x64.zip</code> from the release link in the sidebar.</li>
+          <li>Right-click the ZIP in File Explorer and choose <strong>Extract All…</strong>.</li>
+          <li>Extract into a new, writable local folder such as <code>C:\Users\&lt;you&gt;\ContextOS</code> (avoid OneDrive-synced or protected <code>Program Files</code> directories).</li>
+          <li>Keep older installations separate so existing history under <code>app\local-data</code> is never overwritten.</li>
+        </ol>
+        <div class="note"><strong>Unsigned beta note:</strong> Windows SmartScreen may show a warning on first launch because this beta build is not yet Authenticode-signed. Verify the SHA-256 checksum on the GitHub release page before running.</div>
+      </section>
+
+      <section id="launch">
+        <h2>3. Launch &amp; Silent System Tray Mode</h2>
+        <ol>
+          <li><strong>Standard launch:</strong> Double-click <code>Start ContextOS.cmd</code>. The dashboard opens automatically at <code>http://127.0.0.1:8765/</code>. Press <code>Ctrl+C</code> in the helper window for a clean stop.</li>
+          <li><strong>Background tray launch (recommended):</strong> Double-click <code>Start ContextOS Tray.cmd</code> to run silently without a console window.</li>
+          <li>Press <code>Ctrl+Alt+K</code> from any app to open the Quick Switcher palette:
+            <ul>
+              <li><code>Enter</code> — Teleport to the selected workspace or snapshot</li>
+              <li><code>Ctrl+Enter</code> — Teleport offline (archived copies only)</li>
+              <li><code>Ctrl+S</code> — Quick-save a snapshot</li>
+              <li><code>Ctrl+O</code> — Open the dashboard in your default browser</li>
+            </ul>
+          </li>
+          <li>Right-click the tray icon and choose <strong>Quit ContextOS</strong> to exit cleanly (prevents false crash-recovery prompts).</li>
+        </ol>
+      </section>
+
+      <section id="extensions">
+        <h2>4. Browser &amp; VS Code Extension Pairing</h2>
+        <ol>
+          <li>Open ContextOS → <strong>Smart saves → Get capture pairing key</strong> and copy the key.</li>
+          <li><strong>Chrome / Edge / Brave:</strong> Open <code>chrome://extensions</code> (or <code>edge://extensions</code>), enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the <code>tab-capture</code> folder. Paste your pairing key and enable tab sharing.</li>
+          <li><strong>Firefox:</strong> Open <code>about:debugging#/runtime/this-firefox</code> → <strong>Load Temporary Add-on</strong> → select <code>ContextOS Firefox Capture.zip</code>.</li>
+          <li><strong>VS Code:</strong> Run <em>Extensions: Install from VSIX…</em>, choose <code>ContextOS Capture.vsix</code>, then run <em>ContextOS: Pair VS Code</em> and paste the key.</li>
+        </ol>
+      </section>
+
+      <section id="offline">
+        <h2>5. Offline Recovery, Auto Folder Backups &amp; Search</h2>
+        <ul>
+          <li>Open <strong>Smart saves</strong>, enable <strong>Save snapshots automatically</strong>, pick individual files and/or one <strong>Watch project folder</strong>, and save settings.</li>
+          <li>Click <strong>Offline recovery</strong> in the sidebar to inspect saved versions, pin preview screenshots, export <code>.ctxpack</code> encrypted transfers, or click <strong>Teleport offline</strong>.</li>
+          <li>Use <strong>Offline search</strong> to run instant in-memory SQLite FTS5 searches across archived code, notes, and saved webpage reader text — zero plaintext is written to disk.</li>
+          <li>Use <strong>Vault health</strong> to inspect deduplication savings, prune unreferenced blobs, and re-verify every SHA-256 hash on disk.</li>
+        </ul>
+      </section>
+
+      <section id="ssd">
+        <h2>6. External SSD Disaster Recovery</h2>
+        <ol>
+          <li>Plug in your external SSD and open <strong>Offline recovery → SSD backup</strong> (or <strong>Setup &amp; demo → SSD backup</strong>).</li>
+          <li>Choose a destination folder on the SSD (outside <code>local-data</code>) and click <strong>Create verified backup</strong>.</li>
+          <li>ContextOS writes a timestamped <code>ContextOS-Backup-YYYYMMDD-HHMMSS</code> folder with a SHA-256 <code>MANIFEST.json</code>, excluding NVIDIA DPAPI keys and pairing tokens.</li>
+          <li>Click <strong>Verify checksums</strong> anytime to confirm zero missing or corrupted files.</li>
+        </ol>
+      </section>
+
+      <section id="cli">
+        <h2>7. CLI &amp; Running from Source</h2>
+        <pre>python -m pip install --only-binary=:all: --target .vault-deps "cryptography&gt;=48,&lt;52"
+python -B contextos.py --open
+python -B cli.py status
+python -B cli.py setup-check
+python -B cli.py save Vigilant "Checkpoint" --wait
+python -B cli.py search "health endpoint"
+python -B cli.py vault-health --verify
+python -B cli.py ssd-backup E:\ContextOS-Backups</pre>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>8. Troubleshooting</h2>
+        <ul>
+          <li><strong>No apps listed in Open windows:</strong> Confirm you started ContextOS from the same desktop session as your open apps, then click <strong>Refresh</strong>.</li>
+          <li><strong>Port 8765 already in use:</strong> Stop the other running helper/tray instance first, or run <code>python -B contextos.py --port 8766 --open</code>.</li>
+          <li><strong>Ctrl+Alt+K does not open:</strong> Another app may hold that shortcut. Launch via <code>pythonw -B tray.py --hotkey ctrl+shift+space</code>.</li>
+          <li><strong>Still stuck?</strong> Run <code>python -B cli.py setup-check</code> and include the output in a <a href="https://github.com/revankarsushant46-cyber/ContextOS/issues/new" target="_blank" rel="noopener">GitHub Support Issue</a>.</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+  <script>
+    (function () {
+      const links = Array.from(document.querySelectorAll('.toc a'));
+      const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+      const setActive = id => links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + id));
+      const obs = new IntersectionObserver(entries => {
+        const visible = entries.find(e => e.isIntersecting);
+        if (visible) setActive(visible.target.id);
+      }, { rootMargin: '-15% 0px -70% 0px' });
+      sections.forEach(s => obs.observe(s));
+      if (sections[0]) setActive(sections[0].id);
+    })();
+  </script>
+</body>
+</html>

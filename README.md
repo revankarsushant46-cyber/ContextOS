@@ -92,7 +92,7 @@ Keep the extracted folder private. Local history and unencrypted copies live und
 
 For development, use Python 3.11+ and run `python3 contextos.py --open` in the source folder. For optional web capture, install Playwright in the same Python environment. Run `python3 tests/verify_macos.py` and `python3 tests/verify_vault.py` to check the helper. To build the dual-architecture ZIP from a Git checkout, run `python3 tools/build_mac.py`. The builder checks the downloaded runtime and wheel hashes.
 
-[Next release plan](ROADMAP.md) covers faster window discovery, checks before restoring, smart priorities and moving workspaces to another laptop.
+[Release roadmap](ROADMAP.md) tracks shipped milestones and portable demo checks. [Use cases & product roadmap](docs/USE_CASES_AND_PRODUCT_ROADMAP.md) maps ContextOS to real-world workflows, comparable tools, and the phased plan to build a full-fledged product.
 
 ## Run from source on Windows
 
@@ -226,6 +226,7 @@ python -B tests/verify_contextos_upgrade.py
 python -B tests/verify_contextos_navigation.py
 python -B tests/verify_contextos_nvidia.py
 python -B tests/verify_vault.py
+python -B tests/verify_portable.py
 ```
 
 After installing web capture, run the optional checks. The UI test uses Chrome and a temporary local server.

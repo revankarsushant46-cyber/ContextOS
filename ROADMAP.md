@@ -32,14 +32,16 @@ Run `python tests/verify_relink.py` and `python tests/verify_relink_ui.py` to ch
 **Acceptance test**
 Run `python -B tests/verify_smart_history.py` to simulate a disconnected model and check fallback. A locked priority stays unchanged. Two equivalent automatic requests create one version. Two deliberate manual saves create two versions with increasing timestamps.
 
-## 4. Make the college demo portable
+## 4. Make the college demo portable • implemented
 
-- Add a setup check for the Windows helper, Python version, default document viewer, editor and paired extensions. Include a clean Vigilant demo reset isolated from personal workspaces.
-- Export a selected workspace with relative project paths where possible. Show an export review for URLs and absolute paths. Exclude credentials, pairing keys, activity history and unselected workspaces. Import into a new workspace and confirm a replacement project root before restoring.
-- Extend Restore lab with a single demonstration that connects the workspace tree, duplicate checks, undo/redo stacks, pending FIFO jobs, AVL path and heap removals. Use the real helper responses.
+- **Setup & demo** (`setup-check` and `reset-demo`) checks the local helper, Python version, workspace store, default PDF viewer, VS Code editor, terminal app, bundled demo files, web capture runtime, paired extensions, and vault encryption support without exposing secrets. **Reset Vigilant demo** creates or resets an isolated `Vigilant Demo` workspace while leaving personal workspaces untouched.
+- **Portable workspace transfer** (`export-workspace-preview`, `import-workspace-preview`, `import-workspace`) exports a selected workspace as `.ctxws.json` with relative project paths where possible, flags external URLs and device-specific absolute paths for review, and strictly excludes credentials, pairing keys, activity history, vault blobs, and unselected workspaces. Importing requires confirming a replacement project root before restoring.
+- **Unified Restore lab** (`lab-state`) connects the live workspace tree, hash-table duplicate checks (with an interactive read-only probe), undo/redo stacks, FIFO save queue, AVL lookup path & tree height, and animated max-heap removals from real helper responses—even on empty-snapshot workspaces.
 
 **Acceptance test**
-Extract a fresh copy on a second Windows laptop. Import Vigilant, remap its root and compare the two demo snapshots. The difference must be one added tab and five unchanged resources. The six priorities must appear in the order 100, 90, 65, 55, 45, 30.
+Run `python -B tests/verify_portable.py` to verify setup diagnostics (no pairing-key leak), isolated demo reset, `.ctxws.json` export secret exclusion, path-traversal rejection, relocated root import, Time Machine diff (`1` added tab, `5` unchanged resources), exact priority ordering (`100, 90, 65, 55, 45, 30`), and unified lab responses.
+
+See [Use cases & product roadmap](docs/USE_CASES_AND_PRODUCT_ROADMAP.md) for real-world application mapping and the phased plan to evolve ContextOS into a full-fledged product.
 
 ## Suggested demonstration
 

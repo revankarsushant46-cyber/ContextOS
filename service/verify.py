@@ -43,6 +43,26 @@ def verify():
         result = client.get(endpoint, headers=ha).json["snapshots"]
         assert len(result) == 1 and result[0]["offline"] == 1
         assert set(result[0]) == set(row)
+        # Verify encrypted manifest sync + device enrollment isolation across tenants.
+        from hashlib import sha256
+        dev_id = str(uuid4())
+        assert client.post("/v1/devices", headers=ha, json={"device_id": dev_id, "label": "Lab laptop", "platform": "windows"}).status_code == 201
+        assert client.get("/v1/devices", headers=hb).json == {"devices": []}
+        assert len(client.get("/v1/devices", headers=ha).json["devices"]) == 1
+        assert client.delete(f"/v1/devices/{dev_id}", headers=hb).status_code == 404
+        assert client.delete(f"/v1/devices/{dev_id}", headers=ha).status_code == 200
+        ws_id = str(uuid4())
+        cipher1 = "gAAAAABencrypted_payload_one"
+        hash1 = sha256(cipher1.encode("ascii")).hexdigest()
+        salt = "AAAAAAAAAAAAAAAAAAAAAA=="
+        assert client.put(f"/v1/manifests/{ws_id}", headers=ha, json={"expected_version": 0, "salt": salt, "ciphertext": cipher1, "sha256": hash1}).status_code == 201
+        assert client.put(f"/v1/manifests/{ws_id}", headers=ha, json={"expected_version": 0, "salt": salt, "ciphertext": cipher1, "sha256": hash1}).status_code == 409
+        assert client.get(f"/v1/manifests/{ws_id}", headers=hb).status_code == 404
+        assert client.get("/v1/manifests", headers=hb).json == {"manifests": []}
+        cipher2 = "gAAAAABencrypted_payload_two"
+        hash2 = sha256(cipher2.encode("ascii")).hexdigest()
+        assert client.put(f"/v1/manifests/{ws_id}", headers=ha, json={"expected_version": 1, "salt": salt, "ciphertext": cipher2, "sha256": hash2}).status_code == 200
+        assert client.get(f"/v1/manifests/{ws_id}", headers=ha).json["version"] == 2
         with connect() as db:
             assert db.execute("SELECT workspace FROM catalog.snapshots").fetchall() == []
         for statement in ("SELECT digest FROM private.access_keys", "DELETE FROM catalog.snapshots",
@@ -61,7 +81,7 @@ def verify():
         print("PostgreSQL migrations, role limits, RLS, validation, replay, expiry and revocation passed.")
     finally:
         with connect(admin=True) as db:
-            for table in ("catalog.snapshots", "private.access_keys"):
+            for table in ("catalog.manifests", "catalog.devices", "catalog.snapshots", "private.access_keys"):
                 db.execute("DELETE FROM " + table + " WHERE tenant IN (%s,%s)", (a,b))
 
 

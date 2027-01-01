@@ -23,6 +23,26 @@ python tools/publish_summary.py --workspace Vigilant --send --key-file service/.
 
 Stop the API with Control+C, then run the virtual environment's Python with service/dev.py stop. Start reuses the same data. Dev and CI must never use real customer data.
 
+### Alternative: Docker Compose PostgreSQL 17 (dev)
+
+If you prefer Docker over a local PostgreSQL binary install, start an isolated loopback-bound `contextos_dev` container using [docker-compose.yml](docker-compose.yml) and [.env.dev.example](.env.dev.example):
+
+```powershell
+Copy-Item service/.env.dev.example service/.env.dev
+# Replace both CHANGE_ME_* values in service/.env.dev with random 24+ char strings.
+docker compose -f service/docker-compose.yml --env-file service/.env.dev up -d
+```
+
+Export those variables into your shell, then apply migrations (`001_catalog.sql` and `002_sync.sql`), issue a tenant key, and run the API:
+
+```powershell
+.\.venv\Scripts\python.exe service/manage.py migrate
+.\.venv\Scripts\python.exe service/manage.py issue --out service/.dev-db/dev.key
+.\.venv\Scripts\python.exe service/api.py
+```
+
+For production deployments, copy [.env.prod.example](.env.prod.example) into your secret manager (never commit real secrets). Keep `DB_ADMIN_USER` and `DB_ADMIN_PASSWORD` restricted to the one-shot migration job; pass only `CONTEXTOS_ENV=prod`, `DB_HOST`, `DB_PORT`, `DB_CA_FILE`, `DB_PASSWORD`, and `API_BIND` to the runtime container.
+
 ## Deployment contract
 
 GitHub Actions runs the desktop suite and a fresh PostgreSQL integration suite, builds a non-root API container and smoke tests it. Successful main runs deliver a checksum-verified archive as contextos-api-COMMIT under Actions. Production rollout is manual. Use an isolated PostgreSQL 17 cluster per environment. Never bootstrap this schema into a shared project. The bootstrap changes database and public-schema privileges and creates cluster-wide roles.

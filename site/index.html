@@ -223,19 +223,21 @@
     }
     .corner-tile {
       position: absolute;
-      width: clamp(134px, 14vw, 204px);
-      height: clamp(134px, 14vw, 204px);
+      width: clamp(138px, 14vw, 206px);
+      height: auto;
       pointer-events: none;
       user-select: none;
       z-index: 0;
-      opacity: 0.56;
+      opacity: 0.68;
     }
-    .corner-tile.tl { top: 22px; left: clamp(-48px, -2.2vw, -12px); transform: rotate(-9deg); }
-    .corner-tile.tr { top: 24px; right: clamp(-48px, -2.2vw, -12px); transform: rotate(8deg); }
-    .corner-tile.ul { top: 34%; left: clamp(-52px, -2.4vw, -16px); transform: rotate(6deg); }
-    .corner-tile.mr { top: 52%; right: clamp(-52px, -2.4vw, -16px); transform: rotate(-7deg); }
-    .corner-tile.bl { bottom: 20px; left: clamp(-46px, -2vw, -10px); transform: rotate(7deg); }
-    .corner-tile.br { bottom: 20px; right: clamp(-46px, -2vw, -10px); transform: rotate(-8deg); }
+    .corner-tile.wide { width: clamp(170px, 17vw, 250px); }
+    .corner-tile.tall { width: clamp(124px, 12.5vw, 180px); }
+    .corner-tile.tl { top: 20px; left: clamp(-46px, -2vw, -10px); transform: rotate(-9deg); }
+    .corner-tile.tr { top: 22px; right: clamp(-46px, -2vw, -10px); transform: rotate(8deg); }
+    .corner-tile.ul { top: 34%; left: clamp(-50px, -2.2vw, -14px); transform: rotate(6deg); }
+    .corner-tile.mr { top: 52%; right: clamp(-50px, -2.2vw, -14px); transform: rotate(-7deg); }
+    .corner-tile.bl { bottom: 18px; left: clamp(-44px, -1.8vw, -8px); transform: rotate(7deg); }
+    .corner-tile.br { bottom: 18px; right: clamp(-44px, -1.8vw, -8px); transform: rotate(-8deg); }
     @media (max-width: 960px) {
       .corner-tile { display: none; }
     }
@@ -675,29 +677,33 @@
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <defs>
         <linearGradient id="tile-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#171a20"/>
+          <stop offset="0%" stop-color="#191c22"/>
           <stop offset="100%" stop-color="#090b0e"/>
+        </linearGradient>
+        <linearGradient id="tile-bg-soft" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1f232b"/>
+          <stop offset="100%" stop-color="#0e1014"/>
         </linearGradient>
       </defs>
     </svg>
     <section id="download" class="section-edge">
-      <!-- 1. File · 2. Monitor/Window -->
-      <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M62 46h38l22 22v66a8 8 0 0 1-8 8H62a8 8 0 0 1-8-8V54a8 8 0 0 1 8-8Z" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <path d="M100 46v22h22" stroke="rgba(100,197,234,0.28)" stroke-width="2"/>
-        <line x1="68" y1="88" x2="108" y2="88" stroke="rgba(255,255,255,0.11)" stroke-width="4" stroke-linecap="round"/>
-        <line x1="68" y1="104" x2="108" y2="104" stroke="rgba(255,255,255,0.08)" stroke-width="4" stroke-linecap="round"/>
-        <line x1="68" y1="120" x2="92" y2="120" stroke="rgba(100,197,234,0.22)" stroke-width="4" stroke-linecap="round"/>
+      <!-- 1. Folded File silhouette · 2. Rounded App Window silhouette -->
+      <svg class="corner-tile tall tl" viewBox="0 0 150 186" fill="none" aria-hidden="true">
+        <path d="M26 10h66l48 48v100a18 18 0 0 1-18 18H26a18 18 0 0 1-18-18V28a18 18 0 0 1 18-18Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <path d="M92 10v34a14 14 0 0 0 14 14h34" fill="#1d2129" stroke="rgba(255,255,255,0.09)" stroke-width="2" stroke-linejoin="round"/>
+        <rect x="30" y="84" width="84" height="8" rx="4" fill="rgba(255,255,255,0.09)"/>
+        <rect x="30" y="106" width="68" height="8" rx="4" fill="rgba(255,255,255,0.06)"/>
+        <rect x="30" y="128" width="52" height="8" rx="4" fill="rgba(100,197,234,0.2)"/>
       </svg>
-      <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <rect x="40" y="48" width="100" height="68" rx="12" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <line x1="68" y1="132" x2="112" y2="132" stroke="rgba(255,255,255,0.14)" stroke-width="5" stroke-linecap="round"/>
-        <line x1="90" y1="116" x2="90" y2="132" stroke="rgba(255,255,255,0.1)" stroke-width="5"/>
-        <circle cx="56" cy="64" r="3" fill="rgba(100,197,234,0.34)"/>
-        <rect x="54" y="78" width="42" height="22" rx="4" fill="rgba(255,255,255,0.06)"/>
-        <rect x="104" y="78" width="22" height="22" rx="4" fill="rgba(100,197,234,0.14)"/>
+      <svg class="corner-tile wide br" viewBox="0 0 220 154" fill="none" aria-hidden="true">
+        <rect x="6" y="6" width="208" height="142" rx="22" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <line x1="6" y1="38" x2="214" y2="38" stroke="rgba(255,255,255,0.07)" stroke-width="2"/>
+        <circle cx="28" cy="22" r="5" fill="rgba(255,255,255,0.14)"/>
+        <circle cx="44" cy="22" r="5" fill="rgba(255,255,255,0.09)"/>
+        <circle cx="60" cy="22" r="5" fill="rgba(100,197,234,0.28)"/>
+        <rect x="24" y="56" width="52" height="72" rx="10" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
+        <rect x="88" y="56" width="108" height="32" rx="10" fill="rgba(100,197,234,0.07)"/>
+        <rect x="88" y="98" width="108" height="30" rx="10" fill="rgba(255,255,255,0.04)"/>
       </svg>
       <div class="eyebrow">Downloads</div>
       <h2>Choose your platform</h2>
@@ -750,18 +756,17 @@
     </section>
 
     <section id="how" class="section-edge">
-      <!-- 3. Restore Loop · 4. Search -->
+      <!-- 3. Soft Restore Ring silhouette · 4. Rounded Search Lens silhouette -->
       <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M62 90a28 28 0 1 1 8 19.8" stroke="rgba(255,255,255,0.13)" stroke-width="6" stroke-linecap="round"/>
-        <path d="M62 72v20h20" stroke="rgba(100,197,234,0.3)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="90" cy="90" r="6" fill="rgba(100,197,234,0.24)"/>
+        <circle cx="90" cy="90" r="78" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.07)" stroke-width="2"/>
+        <path d="M52 90a38 38 0 1 1 11 26.8" stroke="rgba(255,255,255,0.13)" stroke-width="10" stroke-linecap="round"/>
+        <path d="M52 64v28h28" stroke="rgba(100,197,234,0.28)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <circle cx="84" cy="84" r="32" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="5"/>
-        <circle cx="84" cy="84" r="18" stroke="rgba(100,197,234,0.22)" stroke-width="2" stroke-dasharray="6 6"/>
-        <line x1="108" y1="108" x2="134" y2="134" stroke="rgba(255,255,255,0.14)" stroke-width="8" stroke-linecap="round"/>
+        <circle cx="76" cy="76" r="60" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="76" cy="76" r="36" fill="#0d1014" stroke="rgba(255,255,255,0.1)" stroke-width="3" stroke-dasharray="10 8"/>
+        <circle cx="76" cy="76" r="14" fill="rgba(100,197,234,0.12)"/>
+        <rect x="116" y="108" width="54" height="22" rx="11" transform="rotate(45 116 108)" fill="url(#tile-bg-soft)" stroke="rgba(255,255,255,0.09)" stroke-width="2"/>
       </svg>
       <div class="eyebrow">Workflow Flowchart</div>
       <h2>How ContextOS works end to end</h2>
@@ -797,29 +802,32 @@
     </section>
 
     <section id="features" class="section-edge">
-      <!-- 5. Backup Shield · 6. Lock/Vault · 7. Hash/Dedup · 8. Cloud -->
-      <svg class="corner-tile tr" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M90 42l38 14v30c0 24-16 42-38 52-22-10-38-28-38-52V56l38-14Z" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <path d="M74 90l11 11 22-24" stroke="rgba(100,197,234,0.28)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- 5. Shield silhouette · 6. Padlock silhouette · 7. Stacked File Window · 8. Cloud silhouette -->
+      <svg class="corner-tile tall tr" viewBox="0 0 160 190" fill="none" aria-hidden="true">
+        <path d="M80 12 142 36v48c0 42-26 76-62 94-36-18-62-52-62-94V36L80 12Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M80 34 122 50v34c0 28-17 52-42 66-25-14-42-38-42-66V50L80 34Z" fill="#0d1014" stroke="rgba(255,255,255,0.05)" stroke-width="1.5"/>
+        <path d="M56 94l16 16 34-36" stroke="rgba(100,197,234,0.28)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <svg class="corner-tile ul" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <rect x="52" y="82" width="76" height="54" rx="12" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <path d="M68 82V66a22 22 0 0 1 44 0v16" stroke="rgba(255,255,255,0.14)" stroke-width="6" stroke-linecap="round"/>
-        <circle cx="90" cy="109" r="7" fill="rgba(100,197,234,0.28)"/>
+      <svg class="corner-tile tall ul" viewBox="0 0 160 186" fill="none" aria-hidden="true">
+        <path d="M46 78V54a34 34 0 0 1 68 0v24" stroke="rgba(255,255,255,0.11)" stroke-width="16" stroke-linecap="round"/>
+        <rect x="14" y="72" width="132" height="102" rx="28" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="80" cy="116" r="14" fill="#0d1014" stroke="rgba(100,197,234,0.3)" stroke-width="3"/>
+        <rect x="75" y="126" width="10" height="22" rx="5" fill="rgba(100,197,234,0.22)"/>
       </svg>
-      <svg class="corner-tile mr" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <line x1="74" y1="48" x2="66" y2="132" stroke="rgba(255,255,255,0.12)" stroke-width="7" stroke-linecap="round"/>
-        <line x1="114" y1="48" x2="106" y2="132" stroke="rgba(255,255,255,0.12)" stroke-width="7" stroke-linecap="round"/>
-        <line x1="48" y1="74" x2="132" y2="74" stroke="rgba(100,197,234,0.24)" stroke-width="7" stroke-linecap="round"/>
-        <line x1="46" y1="108" x2="128" y2="108" stroke="rgba(255,255,255,0.1)" stroke-width="7" stroke-linecap="round"/>
+      <svg class="corner-tile wide mr" viewBox="0 0 210 156" fill="none" aria-hidden="true">
+        <rect x="26" y="8" width="174" height="114" rx="20" fill="#101318" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+        <rect x="8" y="30" width="176" height="118" rx="20" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="30" cy="50" r="4.5" fill="rgba(255,255,255,0.13)"/>
+        <circle cx="45" cy="50" r="4.5" fill="rgba(100,197,234,0.26)"/>
+        <rect x="28" y="70" width="128" height="10" rx="5" fill="rgba(255,255,255,0.08)"/>
+        <rect x="28" y="92" width="94" height="10" rx="5" fill="rgba(255,255,255,0.06)"/>
+        <rect x="28" y="114" width="66" height="10" rx="5" fill="rgba(100,197,234,0.18)"/>
       </svg>
-      <svg class="corner-tile bl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M62 118h56a20 20 0 0 0 3-39.8A28 28 0 0 0 68 72a23 23 0 0 0-6 46Z" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <line x1="76" y1="104" x2="104" y2="104" stroke="rgba(100,197,234,0.24)" stroke-width="4" stroke-linecap="round"/>
+      <svg class="corner-tile wide bl" viewBox="0 0 220 144" fill="none" aria-hidden="true">
+        <path d="M52 130h122c24 0 42-18 42-40 0-20-14-36-33-39C176 24 152 8 124 8c-29 0-53 19-60 46-28 2-50 23-50 48 0 16 17 28 38 28Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <rect x="64" y="88" width="92" height="10" rx="5" fill="rgba(255,255,255,0.07)"/>
+        <circle cx="84" cy="108" r="4.5" fill="rgba(100,197,234,0.28)"/>
+        <rect x="100" y="104" width="44" height="8" rx="4" fill="rgba(255,255,255,0.06)"/>
       </svg>
       <div class="eyebrow">Built for Real Offline Recovery</div>
       <h2>Every core feature works with Wi-Fi turned off</h2>
@@ -930,18 +938,17 @@
     </section>
 
     <section id="use-cases" class="section-edge">
-      <!-- 9. Folder · 10. Layers/Stack -->
-      <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M46 66a8 8 0 0 1 8-8h26l10 12h36a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H54a8 8 0 0 1-8-8V66Z" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <rect x="60" y="92" width="60" height="8" rx="4" fill="rgba(100,197,234,0.18)"/>
-        <rect x="60" y="108" width="38" height="6" rx="3" fill="rgba(255,255,255,0.09)"/>
+      <!-- 9. Tabbed Folder silhouette · 10. Stacked Layers silhouette -->
+      <svg class="corner-tile wide tl" viewBox="0 0 212 162" fill="none" aria-hidden="true">
+        <path d="M12 36a20 20 0 0 1 20-20h48l22 22h78a20 20 0 0 1 20 20v76a20 20 0 0 1-20 20H32a20 20 0 0 1-20-20V36Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linejoin="round"/>
+        <rect x="34" y="72" width="112" height="12" rx="6" fill="rgba(100,197,234,0.16)"/>
+        <rect x="34" y="98" width="76" height="10" rx="5" fill="rgba(255,255,255,0.07)"/>
+        <rect x="34" y="120" width="54" height="10" rx="5" fill="rgba(255,255,255,0.05)"/>
       </svg>
-      <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M90 46l46 22-46 22-46-22 46-22Z" fill="#0e1115" stroke="rgba(100,197,234,0.28)" stroke-width="2.5" stroke-linejoin="round"/>
-        <path d="M44 92l46 22 46-22" stroke="rgba(255,255,255,0.13)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M44 114l46 22 46-22" stroke="rgba(255,255,255,0.09)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg class="corner-tile wide br" viewBox="0 0 200 160" fill="none" aria-hidden="true">
+        <path d="M100 12 188 54 100 96 12 54 100 12Z" fill="url(#tile-bg-soft)" stroke="rgba(100,197,234,0.24)" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M14 84 100 124 186 84" stroke="rgba(255,255,255,0.12)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M14 112 100 150 186 112" stroke="rgba(255,255,255,0.07)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <div class="eyebrow">Real-World Workflows</div>
       <h2>Who uses ContextOS</h2>
@@ -995,18 +1002,15 @@
     </section>
 
     <section id="lab" class="section-edge">
-      <!-- 11. Tree/Heap Graph · 12. Zap/Hotkey -->
-      <svg class="corner-tile tr" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <line x1="90" y1="62" x2="58" y2="118" stroke="rgba(255,255,255,0.11)" stroke-width="3"/>
-        <line x1="90" y1="62" x2="122" y2="118" stroke="rgba(255,255,255,0.11)" stroke-width="3"/>
-        <circle cx="90" cy="58" r="14" fill="#0e1115" stroke="rgba(100,197,234,0.32)" stroke-width="3"/>
-        <circle cx="58" cy="118" r="12" fill="#0e1115" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
-        <circle cx="122" cy="118" r="12" fill="#0e1115" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
+      <!-- 11. Rounded Heap Tree silhouette · 12. Split Browser Tab silhouette -->
+      <svg class="corner-tile tr" viewBox="0 0 184 166" fill="none" aria-hidden="true">
+        <path d="M92 40 42 126M92 40l50 86" stroke="rgba(255,255,255,0.1)" stroke-width="8" stroke-linecap="round"/>
+        <circle cx="92" cy="36" r="28" fill="url(#tile-bg)" stroke="rgba(100,197,234,0.28)" stroke-width="3"/>
+        <circle cx="42" cy="128" r="26" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.09)" stroke-width="2.5"/>
+        <circle cx="142" cy="128" r="26" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.09)" stroke-width="2.5"/>
       </svg>
-      <svg class="corner-tile bl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M98 42L56 98h30l-8 40 46-58H94l4-38Z" fill="#0e1115" stroke="rgba(100,197,234,0.28)" stroke-width="2.5" stroke-linejoin="round"/>
+      <svg class="corner-tile tall bl" viewBox="0 0 156 186" fill="none" aria-hidden="true">
+        <path d="M108 12 36 102h50l-14 72 78-96H98l10-66Z" fill="url(#tile-bg)" stroke="rgba(100,197,234,0.22)" stroke-width="2.5" stroke-linejoin="round"/>
       </svg>
       <div class="eyebrow">Live Browser Demo</div>
       <h2>Interactive Restore Lab (Vigilant Snapshot)</h2>
@@ -1034,18 +1038,17 @@
     </section>
 
     <section id="compare" class="section-edge">
-      <!-- 13. Diff/Compare · 14. Check/Verified -->
-      <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <rect x="44" y="52" width="40" height="76" rx="8" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <rect x="96" y="52" width="40" height="76" rx="8" fill="#0e1115" stroke="rgba(100,197,234,0.26)" stroke-width="2"/>
-        <line x1="56" y1="88" x2="72" y2="88" stroke="rgba(255,255,255,0.14)" stroke-width="4" stroke-linecap="round"/>
-        <path d="M116 80v16m-8-8h16" stroke="rgba(100,197,234,0.32)" stroke-width="4" stroke-linecap="round"/>
+      <!-- 13. Side-by-Side Diff Files silhouette · 14. Verified Circle silhouette -->
+      <svg class="corner-tile wide tl" viewBox="0 0 212 162" fill="none" aria-hidden="true">
+        <rect x="10" y="14" width="88" height="134" rx="18" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <rect x="114" y="14" width="88" height="134" rx="18" fill="url(#tile-bg-soft)" stroke="rgba(100,197,234,0.2)" stroke-width="2"/>
+        <line x1="34" y1="80" x2="74" y2="80" stroke="rgba(255,255,255,0.12)" stroke-width="7" stroke-linecap="round"/>
+        <path d="M158 60v40m-20-20h40" stroke="rgba(100,197,234,0.28)" stroke-width="7" stroke-linecap="round"/>
       </svg>
       <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <circle cx="90" cy="90" r="40" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
-        <path d="M72 90l13 13 24-26" stroke="rgba(100,197,234,0.3)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="90" cy="90" r="76" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="90" cy="90" r="54" stroke="rgba(255,255,255,0.05)" stroke-width="2" stroke-dasharray="8 8"/>
+        <path d="M60 92l21 21 40-44" stroke="rgba(100,197,234,0.28)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <div class="eyebrow">Comparison</div>
       <h2>How ContextOS compares</h2>
@@ -1070,18 +1073,19 @@
     </section>
 
     <section id="architecture" class="section-edge">
-      <!-- 15. Database/Index · 16. Terminal/CLI -->
-      <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <ellipse cx="90" cy="60" rx="36" ry="13" fill="#0e1115" stroke="rgba(100,197,234,0.28)" stroke-width="2.5"/>
-        <path d="M54 60v30c0 7 16 13 36 13s36-6 36-13V60" stroke="rgba(255,255,255,0.12)" stroke-width="2.5"/>
-        <path d="M54 90v30c0 7 16 13 36 13s36-6 36-13V90" stroke="rgba(255,255,255,0.1)" stroke-width="2.5"/>
+      <!-- 15. Database Cylinder silhouette · 16. Terminal Window silhouette -->
+      <svg class="corner-tile tall tl" viewBox="0 0 166 184" fill="none" aria-hidden="true">
+        <path d="M14 40c0 16 31 28 69 28s69-12 69-28v104c0 16-31 28-69 28s-69-12-69-28V40Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <ellipse cx="83" cy="40" rx="69" ry="26" fill="url(#tile-bg-soft)" stroke="rgba(100,197,234,0.22)" stroke-width="2"/>
+        <path d="M14 92c0 15 31 26 69 26s69-11 69-26" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
       </svg>
-      <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <rect x="44" y="54" width="92" height="72" rx="12" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <path d="M64 80l14 11-14 11" stroke="rgba(100,197,234,0.28)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-        <line x1="88" y1="102" x2="112" y2="102" stroke="rgba(255,255,255,0.14)" stroke-width="4" stroke-linecap="round"/>
+      <svg class="corner-tile wide br" viewBox="0 0 220 154" fill="none" aria-hidden="true">
+        <rect x="6" y="6" width="208" height="142" rx="22" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <line x1="6" y1="36" x2="214" y2="36" stroke="rgba(255,255,255,0.07)" stroke-width="2"/>
+        <circle cx="28" cy="21" r="4.5" fill="rgba(255,255,255,0.12)"/>
+        <circle cx="43" cy="21" r="4.5" fill="rgba(255,255,255,0.08)"/>
+        <path d="M40 70l28 22-28 22" stroke="rgba(100,197,234,0.3)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="86" y="104" width="66" height="10" rx="5" fill="rgba(255,255,255,0.11)"/>
       </svg>
       <div class="eyebrow">Developers &amp; Architecture</div>
       <h2>Scriptable CLI &amp; visual system graph</h2>
@@ -1119,19 +1123,18 @@
     </section>
 
     <section id="included" class="section-edge">
-      <!-- 17. Key/Zero-Knowledge · 18. SSD Backup Drive -->
-      <svg class="corner-tile bl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <circle cx="70" cy="96" r="22" fill="#0e1115" stroke="rgba(255,255,255,0.13)" stroke-width="4"/>
-        <circle cx="70" cy="96" r="7" fill="rgba(100,197,234,0.28)"/>
-        <path d="M92 96h42m-14 0v14m-14-14v10" stroke="rgba(255,255,255,0.13)" stroke-width="6" stroke-linecap="round"/>
+      <!-- 17. Key silhouette · 18. Rounded SSD Drive silhouette -->
+      <svg class="corner-tile wide bl" viewBox="0 0 216 132" fill="none" aria-hidden="true">
+        <circle cx="62" cy="66" r="46" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="62" cy="66" r="16" fill="#0b0d10" stroke="rgba(100,197,234,0.26)" stroke-width="3"/>
+        <path d="M108 54h84a12 12 0 0 1 0 24h-12v22a10 10 0 0 1-20 0V78h-16v14a10 10 0 0 1-20 0V78h-16V54Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linejoin="round"/>
       </svg>
-      <svg class="corner-tile tr" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <rect x="48" y="64" width="84" height="52" rx="10" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
-        <line x1="60" y1="84" x2="102" y2="84" stroke="rgba(255,255,255,0.11)" stroke-width="4" stroke-linecap="round"/>
-        <circle cx="114" cy="96" r="6" fill="rgba(100,197,234,0.28)"/>
-        <rect x="60" y="96" width="32" height="5" rx="2.5" fill="rgba(255,255,255,0.08)"/>
+      <svg class="corner-tile wide tr" viewBox="0 0 220 132" fill="none" aria-hidden="true">
+        <rect x="8" y="14" width="204" height="104" rx="28" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <rect x="34" y="42" width="108" height="14" rx="7" fill="rgba(255,255,255,0.07)"/>
+        <rect x="34" y="70" width="66" height="12" rx="6" fill="rgba(255,255,255,0.05)"/>
+        <circle cx="172" cy="66" r="16" fill="#0e1115" stroke="rgba(100,197,234,0.28)" stroke-width="3"/>
+        <circle cx="172" cy="66" r="5" fill="rgba(100,197,234,0.34)"/>
       </svg>
       <div class="eyebrow">Free During Early Access</div>
       <h2>Everything local, completely free.</h2>
@@ -1170,19 +1173,20 @@
     </section>
 
     <section id="faq" class="section-edge">
-      <!-- 19. Clock/Time Machine · 20. Branch/Versions -->
+      <!-- 19. Clock Dial silhouette · 20. Code File with Branch silhouette -->
       <svg class="corner-tile bl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <circle cx="90" cy="90" r="38" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
-        <path d="M90 66v24l18 11" stroke="rgba(100,197,234,0.3)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="90" cy="90" r="76" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <circle cx="90" cy="90" r="56" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+        <path d="M90 48v42l32 20" stroke="rgba(100,197,234,0.28)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="90" cy="90" r="7" fill="rgba(255,255,255,0.16)"/>
       </svg>
-      <svg class="corner-tile tr" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <line x1="66" y1="62" x2="66" y2="118" stroke="rgba(255,255,255,0.12)" stroke-width="4"/>
-        <path d="M114 68c0 22-48 16-48 38" stroke="rgba(100,197,234,0.26)" stroke-width="4" fill="none"/>
-        <circle cx="66" cy="56" r="10" fill="#0e1115" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
-        <circle cx="114" cy="58" r="10" fill="#0e1115" stroke="rgba(100,197,234,0.3)" stroke-width="3"/>
-        <circle cx="66" cy="124" r="10" fill="#0e1115" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
+      <svg class="corner-tile tall tr" viewBox="0 0 156 186" fill="none" aria-hidden="true">
+        <path d="M26 10h66l48 48v100a18 18 0 0 1-18 18H26a18 18 0 0 1-18-18V28a18 18 0 0 1 18-18Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+        <line x1="50" y1="74" x2="50" y2="140" stroke="rgba(255,255,255,0.11)" stroke-width="6"/>
+        <path d="M104 82c0 28-54 20-54 48" stroke="rgba(100,197,234,0.26)" stroke-width="6" fill="none"/>
+        <circle cx="50" cy="70" r="11" fill="#0d1014" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
+        <circle cx="104" cy="76" r="11" fill="#0d1014" stroke="rgba(100,197,234,0.3)" stroke-width="3"/>
+        <circle cx="50" cy="144" r="11" fill="#0d1014" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
       </svg>
       <div class="eyebrow">FAQ</div>
       <h2>Common questions</h2>
@@ -1208,17 +1212,15 @@
     </section>
 
     <section id="support" class="section-edge">
-      <!-- 21. Bookmark/Tab · 22. Portable Link/Transfer -->
-      <svg class="corner-tile tl" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M62 48h56a6 6 0 0 1 6 6v80l-34-22-34 22V54a6 6 0 0 1 6-6Z" fill="#0e1115" stroke="rgba(255,255,255,0.12)" stroke-width="2.5"/>
-        <line x1="76" y1="74" x2="104" y2="74" stroke="rgba(100,197,234,0.28)" stroke-width="4" stroke-linecap="round"/>
+      <!-- 21. Bookmark Ribbon silhouette · 22. Link Chain silhouette -->
+      <svg class="corner-tile tall tl" viewBox="0 0 144 186" fill="none" aria-hidden="true">
+        <path d="M28 10h88a20 20 0 0 1 20 20v136a10 10 0 0 1-15.6 8.3L72 140l-48.4 34.3A10 10 0 0 1 8 166V30a20 20 0 0 1 20-20Z" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linejoin="round"/>
+        <rect x="38" y="54" width="68" height="10" rx="5" fill="rgba(100,197,234,0.22)"/>
+        <rect x="38" y="78" width="46" height="8" rx="4" fill="rgba(255,255,255,0.08)"/>
       </svg>
-      <svg class="corner-tile br" viewBox="0 0 180 180" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="168" height="168" rx="38" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.06)" stroke-width="1.5"/>
-        <path d="M74 106l32-32" stroke="rgba(100,197,234,0.3)" stroke-width="5" stroke-linecap="round"/>
-        <path d="M84 68l10-10a20 20 0 0 1 28 28l-10 10" stroke="rgba(255,255,255,0.13)" stroke-width="5" stroke-linecap="round"/>
-        <path d="M96 112l-10 10a20 20 0 0 1-28-28l10-10" stroke="rgba(255,255,255,0.13)" stroke-width="5" stroke-linecap="round"/>
+      <svg class="corner-tile wide br" viewBox="0 0 212 132" fill="none" aria-hidden="true">
+        <rect x="10" y="34" width="110" height="64" rx="32" fill="url(#tile-bg)" stroke="rgba(255,255,255,0.09)" stroke-width="6"/>
+        <rect x="92" y="34" width="110" height="64" rx="32" fill="none" stroke="rgba(100,197,234,0.22)" stroke-width="10"/>
       </svg>
       <div class="eyebrow">Customer Support</div>
       <h2>Need help setting up or reporting a bug?</h2>

@@ -312,7 +312,7 @@
     .flow-arrow polygon { fill: var(--accent); }
 
     /* Alternating Left / Right Features */
-    .feature-stack { display: grid; gap: 24px; }
+    .feature-stack { display: grid; gap: 40px; padding-top: 22px; }
     .feature-row {
       display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       gap: clamp(22px, 3.5vw, 52px); align-items: center;
@@ -432,6 +432,7 @@
     }
     .card .dl-actions { margin-top: auto; padding-top: 8px; }
     .free-card {
+      margin-top: 24px;
       display: grid;
       grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr);
       gap: clamp(22px, 3vw, 40px);
@@ -471,6 +472,103 @@
     .cloud-limits span:last-child { font-family: var(--font-mono); font-size: 12px; color: var(--accent-soft); }
     @media (max-width: 900px) {
       .free-card { grid-template-columns: 1fr; }
+    }
+
+    /* Authentic rounded OS card silhouettes: Window, Tabbed Folder, and Folded File */
+    .download-grid, .flow-row, .persona-grid, #support .grid-3 { padding-top: 22px; }
+    .os-folder, .os-window, .os-file {
+      position: relative;
+      transition: border-color .16s ease;
+    }
+    /* 1. Rounded Tabbed Folder card */
+    .os-folder {
+      border-radius: 0 18px 18px 18px !important;
+      overflow: visible !important;
+    }
+    .os-folder::before {
+      content: attr(data-tab);
+      position: absolute;
+      top: -24px;
+      left: -1px;
+      height: 25px;
+      min-width: 112px;
+      padding: 0 18px 0 14px;
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 13px 16px 0 0;
+      transition: border-color .16s ease, color .16s ease;
+      pointer-events: none;
+    }
+    .os-folder:hover::before { border-color: var(--accent); color: var(--accent-soft); }
+    .os-folder.accent::before { border-color: rgba(100, 197, 234, 0.45); }
+    /* 2. Rounded App / Browser Window card */
+    .os-window {
+      border-radius: 18px !important;
+      padding-top: 52px !important;
+      overflow: hidden;
+    }
+    .os-window::before {
+      content: attr(data-tab);
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 32px;
+      padding-left: 58px;
+      display: flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+      color: var(--dim);
+      background: rgba(255, 255, 255, 0.025);
+      border-bottom: 1px solid var(--line-soft);
+      pointer-events: none;
+    }
+    .os-window::after {
+      content: '';
+      position: absolute;
+      top: 12px;
+      left: 16px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      box-shadow: 12px 0 0 rgba(255, 255, 255, 0.1), 24px 0 0 rgba(100, 197, 234, 0.42);
+      pointer-events: none;
+    }
+    .os-window:hover::before { color: var(--accent-soft); }
+    /* 3. Rounded Folded-Corner File card */
+    .os-file {
+      border-radius: 18px 42px 18px 18px !important;
+      overflow: hidden;
+    }
+    .os-file::before {
+      content: '';
+      position: absolute;
+      top: -1px;
+      right: -1px;
+      width: 40px;
+      height: 40px;
+      background: linear-gradient(225deg, #000000 0%, #000000 44%, #20252d 46%, #14181f 100%);
+      border-left: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      border-bottom-left-radius: 14px;
+      pointer-events: none;
+      transition: border-color .16s ease;
+    }
+    .os-file:hover::before { border-color: rgba(100, 197, 234, 0.42); }
+    .os-file.flow-node::before {
+      background: linear-gradient(225deg, var(--panel) 0%, var(--panel) 44%, #232832 46%, #181c23 100%);
+    }
+    .os-file.cloud-preview-box::before {
+      background: linear-gradient(225deg, var(--panel) 0%, var(--panel) 44%, #232832 46%, #181c23 100%);
     }
 
     /* FAQ */
@@ -709,7 +807,7 @@
       <h2>Choose your platform</h2>
       <p class="sub">Portable builds include Python, Playwright, and vault encryption dependencies. Extract to a writable local folder and launch.</p>
       <div class="download-grid">
-        <article class="dl-card">
+        <article class="dl-card os-folder" data-tab="windows-x64">
           <div class="dl-head">
             <div class="dl-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4.5 11.2 3.3v8H3v-6.8Zm9.4-1.4L21 1.8v9.5h-8.6V3.1ZM3 12.7h8.2v8L3 19.5v-6.8Zm9.4 0H21v9.5l-8.6-1.3v-8.2Z"/></svg>
@@ -731,7 +829,7 @@
           </div>
         </article>
 
-        <article class="dl-card">
+        <article class="dl-card os-window" data-tab="macos-universal">
           <div class="dl-head">
             <div class="dl-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.9 12.9c0-2.1 1.7-3.2 1.8-3.3-1-1.5-2.6-1.7-3.1-1.7-1.3-.1-2.6.8-3.2.8-.7 0-1.7-.8-2.8-.8-1.4 0-2.8.8-3.5 2.1-1.5 2.6-.4 6.5 1.1 8.6.7 1 1.6 2.2 2.7 2.1 1.1 0 1.5-.7 2.8-.7 1.3 0 1.6.7 2.8.7 1.2 0 1.9-1 2.6-2 .8-1.2 1.2-2.4 1.2-2.4 0-.1-2.4-.9-2.4-3.3ZM14.8 6.4c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.6 1.3-.5.6-1 1.6-.9 2.6 1 .1 2-.5 2.6-1.2Z"/></svg>
@@ -773,7 +871,7 @@
       <p class="sub">From live desktop capture to verified offline recovery and optional encrypted cloud sync.</p>
       <div class="flow-wrap">
         <div class="flow-row">
-          <div class="flow-node">
+          <div class="flow-node os-window" data-tab="capture">
             <div class="flow-node-top"><span class="flow-badge">STEP 01</span><span class="kind">Capture</span></div>
             <h3>Scan your live workspace</h3>
             <p>Import open Windows/Mac apps, paired VS Code tabs with cursor positions, Explorer folders, browser tabs, PDFs, and terminal paths into a single checkpoint.</p>
@@ -782,7 +880,7 @@
           <svg class="flow-arrow" viewBox="0 0 64 28" aria-hidden="true">
             <line x1="2" y1="14" x2="50" y2="14"/><polygon points="48,7 62,14 48,21"/>
           </svg>
-          <div class="flow-node accent">
+          <div class="flow-node accent os-file">
             <div class="flow-node-top"><span class="flow-badge">STEP 02</span><span class="kind">Preserve &amp; Index</span></div>
             <h3>Deduplicate, encrypt &amp; index</h3>
             <p>FIFO save worker stores files once by SHA-256, optionally wraps blobs in Scrypt + Fernet, indexes timestamps in an AVL tree, and keeps text searchable in RAM via FTS5.</p>
@@ -791,7 +889,7 @@
           <svg class="flow-arrow" viewBox="0 0 64 28" aria-hidden="true">
             <line x1="2" y1="14" x2="50" y2="14"/><polygon points="48,7 62,14 48,21"/>
           </svg>
-          <div class="flow-node">
+          <div class="flow-node os-folder" data-tab="restore">
             <div class="flow-node-top"><span class="flow-badge">STEP 03</span><span class="kind">Restore &amp; Sync</span></div>
             <h3>Teleport or verify anywhere</h3>
             <p>Max heap reopens resources in exact priority order. Retry failures without duplicates, verify an external SSD backup, or sync opaque ciphertext across devices.</p>
@@ -833,7 +931,7 @@
       <h2>Every core feature works with Wi-Fi turned off</h2>
       <p class="sub">Six engineered pillars designed so your local drive is always enough to get back to work.</p>
       <div class="feature-stack">
-        <article class="feature-row">
+        <article class="feature-row os-folder" data-tab="watcher.cfg">
           <div class="feature-copy">
             <span class="badge">Auto Backup</span>
             <h3>Automatic Project Folder Watchers</h3>
@@ -850,7 +948,7 @@
           </div>
         </article>
 
-        <article class="feature-row reverse">
+        <article class="feature-row reverse os-window" data-tab="search.fts5">
           <div class="feature-copy">
             <span class="badge">SQLite FTS5</span>
             <h3>Offline Full-Text Search in RAM</h3>
@@ -867,7 +965,7 @@
           </div>
         </article>
 
-        <article class="feature-row">
+        <article class="feature-row os-file">
           <div class="feature-copy">
             <span class="badge">Max Heap</span>
             <h3>Priority-Ordered Restore &amp; Safe Retry</h3>
@@ -885,7 +983,7 @@
           </div>
         </article>
 
-        <article class="feature-row reverse">
+        <article class="feature-row reverse os-window" data-tab="vault.enc">
           <div class="feature-copy">
             <span class="badge">Scrypt + Fernet</span>
             <h3>Encrypted Vault &amp; SSD Disaster Recovery</h3>
@@ -902,7 +1000,7 @@
           </div>
         </article>
 
-        <article class="feature-row">
+        <article class="feature-row os-folder" data-tab="tray-cli">
           <div class="feature-copy">
             <span class="badge">Tray + CLI</span>
             <h3>Silent Background Daemon &amp; Global Hotkey</h3>
@@ -918,7 +1016,7 @@
           </div>
         </article>
 
-        <article class="feature-row reverse">
+        <article class="feature-row reverse os-file">
           <div class="feature-copy">
             <span class="badge">PostgreSQL 17 RLS</span>
             <h3>Portable Templates &amp; Zero-Knowledge Sync</h3>
@@ -954,7 +1052,7 @@
       <h2>Who uses ContextOS</h2>
       <p class="sub">Built for people who juggle complex multi-app contexts and refuse to lose work to restarts, broken paths, or offline environments.</p>
       <div class="persona-grid">
-        <article class="persona-card">
+        <article class="persona-card os-window" data-tab="dev-workspace">
           <div class="persona-head">
             <div class="persona-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/></svg></div>
             <div><h3>Software Engineers</h3><small>Bugfixes · Feature branches · Code reviews</small></div>
@@ -965,7 +1063,7 @@
             <div class="ba-box after"><strong>With ContextOS</strong>One Teleport (Ctrl+Alt+K) restores the exact stack in priority order.</div>
           </div>
         </article>
-        <article class="persona-card">
+        <article class="persona-card os-file">
           <div class="persona-head">
             <div class="persona-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 19.5V5a2 2 0 0 1 2-2h14v18H6.5A2.5 2.5 0 0 1 4 19.5Z"/></svg></div>
             <div><h3>Students &amp; Researchers</h3><small>Courses · Labs · Thesis citations</small></div>
@@ -976,7 +1074,7 @@
             <div class="ba-box after"><strong>With ContextOS</strong>Search archived notes offline with FTS5 and remap paths on import.</div>
           </div>
         </article>
-        <article class="persona-card">
+        <article class="persona-card os-folder" data-tab="runbook.ctxws">
           <div class="persona-head">
             <div class="persona-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
             <div><h3>SRE &amp; Incident Responders</h3><small>Outages · Runbooks · Postmortems</small></div>
@@ -987,7 +1085,7 @@
             <div class="ba-box after"><strong>With ContextOS</strong>Share sanitized <code>.ctxws.json</code> runbook workspaces with zero secrets.</div>
           </div>
         </article>
-        <article class="persona-card">
+        <article class="persona-card os-window" data-tab="client-vault">
           <div class="persona-head">
             <div class="persona-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg></div>
             <div><h3>Freelancers &amp; Consultants</h3><small>Multi-client · Confidential archives</small></div>
@@ -1015,7 +1113,7 @@
       <div class="eyebrow">Live Browser Demo</div>
       <h2>Interactive Restore Lab (Vigilant Snapshot)</h2>
       <p class="sub">Step through the exact max-heap restore order and AVL lookup from the bundled Vigilant workspace — runs locally in your browser.</p>
-      <div class="lab">
+      <div class="lab os-window" data-tab="restore-lab.ctx">
         <div class="lab-top">
           <div>
             <strong>Snapshot: Added release notes</strong>
@@ -1139,7 +1237,7 @@
       <div class="eyebrow">Free During Early Access</div>
       <h2>Everything local, completely free.</h2>
       <p class="sub">No credit card, no paywalls on core recovery. Optional expanded cloud storage and sync features will be configured directly inside the app later.</p>
-      <div class="free-card">
+      <div class="free-card os-folder accent" data-tab="contextos-free">
         <div>
           <div class="free-head">
             <span class="badge">Free Edition</span>
@@ -1154,7 +1252,7 @@
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Priority-ordered restore, partial retry &amp; browser / VS Code pairing</li>
           </ul>
         </div>
-        <aside class="cloud-preview-box">
+        <aside class="cloud-preview-box os-file">
           <span class="badge">Limited Free Cloud Access</span>
           <h3>Encrypted sync preview included</h3>
           <p>Free users get starter access to zero-knowledge manifest sync and portable exports. Extra cloud storage and expanded multi-device options will be configured right inside the ContextOS app.</p>
@@ -1226,7 +1324,7 @@
       <h2>Need help setting up or reporting a bug?</h2>
       <p class="sub">ContextOS is currently a community-supported beta. Choose a guide or open a direct report below.</p>
       <div class="grid-3">
-        <article class="card">
+        <article class="card os-folder" data-tab="guides">
           <h3>Setup Guides</h3>
           <p>Follow the complete step-by-step installation, permissions, tray, and extension pairing checklists.</p>
           <div class="dl-actions">
@@ -1234,14 +1332,14 @@
             <a class="btn" href="mac-setup.html">Mac Setup Guide</a>
           </div>
         </article>
-        <article class="card">
+        <article class="card os-window" data-tab="setup-check">
           <h3>Bug Reports &amp; Diagnostics</h3>
           <p>Run <code>python -B cli.py setup-check</code> first (never includes API or pairing keys), then file an issue on GitHub.</p>
           <div class="dl-actions">
             <a class="btn primary" href="https://github.com/revankarsushant46-cyber/ContextOS/issues/new" target="_blank" rel="noopener">Open Support Issue</a>
           </div>
         </article>
-        <article class="card">
+        <article class="card os-file">
           <h3>Security &amp; Discussions</h3>
           <p>Report security issues privately via GitHub Security Advisories, or ask workflow questions in Discussions.</p>
           <div class="dl-actions">

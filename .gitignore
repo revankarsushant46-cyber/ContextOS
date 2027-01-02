@@ -17,3 +17,6 @@ local-data/
 secrets/
 *.session.json
 .vault-deps/
+build/
+dist/
+*.spec

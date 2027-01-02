@@ -39,7 +39,11 @@ from recovery_tools import (OfflineSearchIndex, file_version_diff, folder_finger
 
 
 MAC = sys.platform == "darwin"
-ROOT = Path(__file__).resolve().parent
+FROZEN = bool(getattr(sys, "frozen", False))
+# When packaged with PyInstaller, bundled read-only assets (web/, demo/) live in _MEIPASS,
+# while writable user data lives outside _MEIPASS beside the executable (or in --data).
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)).resolve() if FROZEN else Path(__file__).resolve().parent
+DATA_ROOT = Path(sys.executable).resolve().parent if FROZEN else ROOT
 KINDS = {"editor", "editor-file", "tab", "pdf", "document", "terminal", "application", "explorer"}
 DOCUMENT_SUFFIXES = {".pdf", ".doc", ".docx"}
 EXTENSION_ORIGIN = re.compile(r"(?:chrome-extension://[a-p]{32}|moz-extension://[0-9a-f-]{36})")
@@ -2082,7 +2086,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default=8765, type=int)
-    parser.add_argument("--data", type=Path, default=ROOT / "local-data" / "workspaces.json")
+    parser.add_argument("--data", type=Path, default=DATA_ROOT / "local-data" / "workspaces.json")
     parser.add_argument("--open", action="store_true", help="Open the dashboard in the default browser.")
     options = parser.parse_args()
     isolate_provider_key()
